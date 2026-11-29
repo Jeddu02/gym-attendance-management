@@ -24,19 +24,47 @@ export async function verifyTurnstile(token: string, secret: string | undefined,
     hostname = parsed.hostname;
   } catch { return 'unavailable'; }
   if (!/^[\x21-\x7e]{1,2048}$/.test(token)) return 'denied';
+  // Keep the request bounded without relying on AbortSignal.any or browser
+  // cache modes, which are not consistently supported by server runtimes.
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const timer = setTimeout(cancel, 5000);
+  let phase: 'transport' | 'response_json' = 'transport';
+  const unavailable = (reason: 'request_aborted' | 'transport' | 'http_status' | 'response_json' | 'response_shape' | 'provider_internal' | 'provider_secret') => {
+    // Fixed codes only; never log response bodies, tokens, secrets or errors.
+    console.warn('TURNSTILE_UNAVAILABLE:' + reason);
+    return 'unavailable' as const;
+  };
   try {
-    const timeout = AbortSignal.timeout(5000);
+    if (signal?.aborted) return unavailable('request_aborted');
+    signal?.addEventListener('abort', cancel, { once: true });
     const response = await transport(VERIFY_URL, {
-      method: 'POST', redirect: 'error', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json' },
+      method: 'POST', redirect: 'error',
+      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
       body: JSON.stringify({secret, response: token}),
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      signal: controller.signal,
     });
-    if (!response.ok) return 'unavailable';
+    if (controller.signal.aborted) return unavailable('request_aborted');
+    if (!response.ok) return unavailable('http_status');
+    phase = 'response_json';
     const result: unknown = await response.json();
-    if (!result || typeof result !== 'object' || Array.isArray(result)) return 'unavailable';
+    if (controller.signal.aborted) return unavailable('request_aborted');
+    if (!result || typeof result !== 'object' || Array.isArray(result)) return unavailable('response_shape');
     const r = result as Record<string, unknown>;
-    if (r.success !== true) return r.success === false ? 'denied' : 'unavailable';
+    if (r.success === false) {
+      const codes = r['error-codes'];
+      if (Array.isArray(codes)) {
+        if (codes.includes('invalid-input-secret') || codes.includes('missing-input-secret')) return unavailable('provider_secret');
+        if (codes.includes('internal-error')) return unavailable('provider_internal');
+      }
+      return 'denied';
+    }
+    if (r.success !== true) return unavailable('response_shape');
     return r.hostname === hostname && r.action === action ? 'accepted' : 'denied';
-  } catch { return 'unavailable'; }
+  } catch {
+    return unavailable(controller.signal.aborted ? 'request_aborted' : phase);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+  }
 }

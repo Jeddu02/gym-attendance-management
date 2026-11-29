@@ -111,8 +111,10 @@ test('payment and walk-in handlers preserve CORS, verified actors, RPC boundarie
   globalThis.fetch = async (input, init) => {
     const url = new URL(typeof input === 'string' ? input : input.url ?? input.href);
     if (url.href === 'https://challenges.cloudflare.com/turnstile/v0/siteverify') {
-      assert.equal(JSON.parse(init.body).secret, 'synthetic-turnstile-secret');
-      return Response.json({success: JSON.parse(init.body).response === 'synthetic-turnstile-token', hostname: 'gym.example.test', action: 'walkin_request'});
+      assert.equal(init.headers['Content-Type'], 'application/x-www-form-urlencoded');
+      const form = new URLSearchParams(init.body);
+      assert.equal(form.get('secret'), 'synthetic-turnstile-secret');
+      return Response.json({success: form.get('response') === 'synthetic-turnstile-token', hostname: 'gym.example.test', action: 'walkin_request'});
     }
     assert.equal(url.origin, 'https://backend.example.test', 'No external network allowed');
     if (url.pathname === '/auth/v1/user') {
@@ -204,7 +206,8 @@ test('hosted member check-in verifies challenge before any database or KDF work'
     const url = new URL(typeof input === 'string' ? input : input.url ?? input.href);
     if (url.href === 'https://challenges.cloudflare.com/turnstile/v0/siteverify') {
       order.push('verify');
-      assert.deepEqual(JSON.parse(init.body), { secret: env.TURNSTILE_SECRET_KEY, response: 'synthetic-token' });
+      assert.equal(init.headers['Content-Type'], 'application/x-www-form-urlencoded');
+      assert.deepEqual(Object.fromEntries(new URLSearchParams(init.body)), { secret: env.TURNSTILE_SECRET_KEY, response: 'synthetic-token' });
       if (failProvider) throw new Error('synthetic transport failure');
       return Response.json(provider);
     }

@@ -40,12 +40,16 @@ export async function verifyTurnstile(token: string, secret: string | undefined,
     signal?.addEventListener('abort', cancel, { once: true });
     const response = await transport(VERIFY_URL, {
       method: 'POST', redirect: 'error',
-      headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-      body: JSON.stringify({secret, response: token}),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({secret, response: token}).toString(),
       signal: controller.signal,
     });
     if (controller.signal.aborted) return unavailable('request_aborted');
-    if (!response.ok) return unavailable('http_status');
+    if (!response.ok) {
+      // Numeric upstream status only; no provider body, headers or credentials.
+      console.warn('TURNSTILE_HTTP_STATUS:' + response.status);
+      return unavailable('http_status');
+    }
     phase = 'response_json';
     const result: unknown = await response.json();
     if (controller.signal.aborted) return unavailable('request_aborted');

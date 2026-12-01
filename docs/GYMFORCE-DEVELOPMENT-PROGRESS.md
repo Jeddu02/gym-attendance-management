@@ -505,3 +505,92 @@ Current candidate set remains 14 files (eight tracked modifications, six new),
 index empty, HEAD unchanged. No staging, commit, push or deployment. Next:
 Owner review, then separately authorized persisted HTTP and operational-control
 qualification. Production remains NO-GO.
+
+## December 1, 2026 release readiness
+
+Phase A began with the staging branch at `6298d2e`, while default `master`
+was at `5283e35`. The dedicated Turnstile branch at `585e518` contains the
+same nine files as the deployed staging member-check-in v29 bundle. The
+isolated review branch uses that descendant of the accepted staging build.
+The default branch and the accepted staging branch were left at their existing
+revisions. Review and CI are tracked in [draft PR #6](https://github.com/Jeddu02/gym-attendance-management/pull/6).
+
+| Phase | Task | Status | Evidence | Blocker | Next action |
+| --- | --- | --- | --- | --- | --- |
+| A | Reconcile repository, Edge and database | Verified | Staging PostgreSQL 17.12, 37 recorded core stages, 21 Edge routes. Member check-in v29. Legacy walk-in request v25, Owner walk-ins v24. No hosted recovery/inlet RPCs. | Public staging showed the walk-in recovery hold. | Preserve the verified baseline and compare the deployment IDs at release time. |
+| B | Phase 6.1 and 6.1B installation authority | Verified | Both rendered add-ons installed on disposable PostgreSQL 17.12 as non-superuser `postgres`, with synthetic provider ADMIN-only edges matching the staging metadata. Both native SQL suites passed. | Hosted application of this candidate is gated. | Verify the exact hosted baseline, approve the installation authority and qualify the runtime before applying. |
+| B | Hosted public recovery Edge and ingress | Blocked | Current handler remains loopback-only. The staging Data API `authenticator` role lists `statement_timeout=8s` and `lock_timeout=8s`. Admission requires at most 1s/100ms and execution at most 5s/500ms. | No verified request-scoped deadlines for both settings, approved hosted ingress thresholds, persisted HTTP fault evidence or working maintenance/alerts. | Qualify a scoped transport with PostgreSQL 17 that applies deadlines before the statement. Prove pool reuse, cancellation/commit behavior, monitoring and Turnstile on that transport. |
+| C | Public walk-in UX and reconciliation | Blocked | Synthetic Chromium confirms a shared operation across tabs, uncertainty blocks resubmission, and malformed responses cannot become pending payment references. Native recovery and ingress suites pass. | Hosted recovery must pass before the public form is enabled. | Test hosted synthetic cash, GCash and bank transfer, recovered requests and Owner-confirmed payment/attendance/report totals. |
+| D | Duplicate check-in and Owner PIN status | Verified | `baf3d93` adds a success-only duplicate flag, generic denial and temporary failure feedback, and Owner-only PIN status/actions. `d8279a8` preserves historical fixtures and adds a focused PostgreSQL test. Chromium verifies fresh and duplicate UI feedback. | Hosted staging acceptance pending. | Apply the separately reviewed SQL, deploy the matching member Edge bundle and PWA, and smoke test using synthetic data. |
+| E | Application, SQL and integration tests | Testing | 59 Node tests, 10 recovery/ingress handler tests, lint, TypeScript, production PWA build and source boundary checks passed. Production Chromium with synthetic APIs passed. Native PG17 replayed all 37 core stages and the new SQL. The focused member feedback, PIN, provisional claims, receipts, cash and reporting SQL tests passed. | The old native historical membership fixture fails on its direct payment-allocation insert. Deno dependency fetch was refused in this environment. Full hosted Auth/Edge/Data API/Android acceptance remains open. | Isolate the old fixture failure, re-run Deno in a working dependency environment, and finish hosted and device checks. |
+| F | Staging release | Blocked | Cloudflare Pages live staging is `585e518` on `review/turnstile-entrance`, deployment `a6dba2d8-8f4e-42eb-af10-0b5a135ba2b2`. Pages skipped the review-branch previews. | Hosted recovery and full integration gates are open. | Perform staged rollout only from a pinned, fully qualified candidate. |
+| G | Production release | Blocked | Production PostgreSQL 17.11, 20 recorded core migrations, seven Edge functions. All nine coordinated-package checks passed via read-only catalog validation. Seven production Edge version/hash/JWT tuples still match its rollback inventory. | No qualified staging release, fresh backup/restore, confirmed maintenance isolation or final written execution authorization. | Reconcile the coordinated package to the final staging commit and review the complete release before requesting approval. |
+
+The code candidate `d8279a8` passed [offline validation](https://github.com/Jeddu02/gym-attendance-management/actions/runs/46582970845) and [isolated migration rehearsal](https://github.com/Jeddu02/gym-attendance-management/actions/runs/46582970787). The earlier rehearsal detected that a new assertion changed a generated review fixture. The candidate now uses a separate test file, and the generator reproduces the approved fixture and its pinned hash.
+
+The present release is Owner-only. Manager and front-desk access, freeze and
+cancellation are outside the repository's current release rules. Native
+membership tests cover the supported approval, activation and renewal paths.
+The historical fixture failure is kept separate from the successful synthetic
+Owner operations. No real payments were used.
+
+### Additive SQL and validation order
+
+The 37 historical migrations and 19 generated compatibility artifacts
+reproduce unchanged. The new member feedback SQL runs only after the core
+baseline. It checks both routine bodies, owners, search paths and service-only
+RPC boundaries. The Owner listing reuses the existing column-only read of
+the credential's member ID. It returns one boolean per member. The earlier
+Edge/PWA success contract continues to work during a coordinated rollout.
+
+For the walk-in installer review candidates, render each stage with
+`node scripts/recovery/render-walkin-install-review.mjs phase61` or
+`node scripts/recovery/render-walkin-install-review.mjs phase61b`.
+The renderer checks the pinned source hashes and prints SQL. Each stage adds
+and removes the temporary schema and role authority inside its own
+transaction. Phase 6.1 comes before 6.1B. Keep ingress disabled across both
+transactions. Phase 6.1 retires the legacy service grant and Phase 6.1B retires
+the intermediate grants. Reconcile catalog state before retrying any
+ambiguous transaction, and verify ownership, RLS, effective ACLs and runtime
+transport before Edge and frontend activation. After gate qualification,
+validate all supported payment methods and refresh, before/after-commit loss,
+retry, reporting and Owner reconciliation.
+
+### Coordinated production review
+
+The November 26 coordinated package's five file checksums and backup script
+syntax verified. Its production catalog script passed all nine checks in a
+read-only transaction through the connected project. This does not verify
+the Termux TLS session, quiescence, backup integrity on a new copy or a fresh
+PostgreSQL 17 restore. The seven production Edge rollback entries match
+their current bundle fingerprints. Source restoration and storage of a private
+rollback copy still need review before maintenance.
+
+The approved Data API maintenance strategy remains conditional on identifying
+and stopping every writer, including Auth and administrative paths, direct SQL
+clients, automation and queued/offline work. The production Pages site is `gym-attendance-management.pages.dev`, live at
+`5283e35` on `master`, deployment `c006a70b-6100-447d-9a8b-76040438f84e`.
+Both Pages projects use `npm run build` and output `dist`. The review-branch
+previews were skipped on both projects. Reconfirm the rollback deployment ID
+and branch controls during final preflight, and verify that
+the returned API settings permit only the intended transports. Only after a
+qualified staging release and final production authorization, establish the
+maintenance window, confirm write quiescence, take and SHA-256 verify a fresh
+encrypted backup plus a separate Owner-controlled copy, and rehearse restoring
+it on disposable PostgreSQL 17. Verify migration history, data counts, Auth
+coverage, ownership, RLS and recovery time before any production migration.
+Then follow the reviewed core sequence, verify each journal entry and
+effective grant, coordinate Edge and Pages versions, and verify reporting before
+reopening. Keep a committed migration incident in maintenance while deciding
+whether to apply a forward correction or authorize a separate restore.
+
+Pages' public build settings require `VITE_SUPABASE_URL`,
+`VITE_SUPABASE_PUBLISHABLE_KEY`, and `VITE_TURNSTILE_SITE_KEY`.
+Edge needs its project-supplied Supabase config and server-side `APP_ORIGIN`,
+`TURNSTILE_SECRET_KEY`, `MEMBER_MOBILE_ENCRYPTION_KEY_B64`,
+`MEMBER_MOBILE_HMAC_KEY_B64`, `PUBLIC_CHECKIN_LOOKUP_HMAC_KEY_B64`,
+`DUMMY_PIN_HASH`, plus the reviewed PIN, check-in, offline and walk-in
+flags and limits. Inventory names/presence with the Owner. Keep values out of
+client bundles, source and logs. The old package's 21-Edge/38-history release
+plan must be reconciled to any additional approved stages in the final
+candidate. Release decision is **NO-GO**.

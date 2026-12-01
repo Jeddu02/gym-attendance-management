@@ -599,6 +599,18 @@ automatic cleanup, and alert delivery remain pending. The proposed limits,
 execution order, and evidence matrix are in the [private staging trial
 plan](GYMFORCE-PRIVATE-STAGING-WALKIN-TRIAL.md).
 
+### Hosted private walk-in acceptance trial
+
+The Owner approved the staging-only trial and internal test alerts. Private
+HTTP creation, lookup, and replay passed for cash, GCash, and bank transfer.
+The actual staged Owner confirmation and income reconciliation passed in a
+rollback transaction. Scheduled cleanup, aggregate alerts, and independent
+missed-heartbeat detection passed. The trial infrastructure was removed.
+Service-only walk-in SQL and six synthetic pending request records were
+preserved. Public recovery and production remain closed. See the
+[private staging results](GYMFORCE-PRIVATE-STAGING-WALKIN-RESULTS.md) for the
+hosted assertions still open before public rollout.
+
 ### Coordinated production review
 
 The November 26 coordinated package's five file checksums and backup script

@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
+import { publicMemberCheckinOutcome, runMemberCheckin } from '../supabase/functions/_shared/member-checkin.ts';
 
 const origin = 'https://gym.example.test';
 const actor = '91000000-0000-4000-8000-000000000002';
@@ -43,6 +44,35 @@ function request(body, options = {}) {
     ...(options.method === 'OPTIONS' ? {} : { body: JSON.stringify(body) }),
   });
 }
+
+test('member check-in only returns duplicate feedback after PIN verification and an accepted database result', async () => {
+  const hash = '$argon2id$v=19$m=65536,t=3,p=1$' + 'A'.repeat(22) + '$' + 'B'.repeat(43);
+  const input = { identifier: { kind: 'member_code', value: 'MBR-ABCDEF123456' }, pin: '123456' };
+  let commitCalls = 0;
+  const dependencies = {
+    reserve: async () => ({ allowed: true }),
+    prepare: async () => ({ memberId: actor, credentialVersion: 1, passwordHash: hash }),
+    verify: async () => true,
+    commit: async () => {
+      commitCalls++;
+      return { accepted: true, alreadyRecorded: true, memberId: actor };
+    },
+  };
+  const wrongPin = await runMemberCheckin(input, hash, { ...dependencies, verify: async () => false });
+  assert.equal(commitCalls, 0);
+  assert.deepEqual(wrongPin, { status: 400, accepted: false });
+  assert.deepEqual(publicMemberCheckinOutcome(wrongPin.accepted, wrongPin.alreadyRecorded),
+    { success: false, message: 'CHECKIN_UNAVAILABLE' });
+
+  const duplicate = await runMemberCheckin(input, hash, dependencies);
+  assert.deepEqual(duplicate, { status: 200, accepted: true, alreadyRecorded: true });
+  assert.deepEqual(publicMemberCheckinOutcome(duplicate.accepted, duplicate.alreadyRecorded),
+    { success: true, message: 'CHECKIN_ACCEPTED', alreadyRecorded: true });
+
+  const fresh = await runMemberCheckin(input, hash, { ...dependencies, commit: async () => ({ accepted: true }) });
+  assert.deepEqual(publicMemberCheckinOutcome(fresh.accepted, fresh.alreadyRecorded),
+    { success: true, message: 'CHECKIN_ACCEPTED' });
+});
 
 test('A05 Owner lists preserve arrays and reject malformed RPC successes without details', async () => {
   const originalDeno = globalThis.Deno;

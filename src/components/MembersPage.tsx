@@ -7,6 +7,7 @@ type Member = {
   fullName: string;
   status: 'pending' | 'active' | 'suspended';
   createdAt: string;
+  pinEnrolled?: boolean;
 };
 
 type MemberStatus = 'all' | 'pending' | 'active' | 'suspended';
@@ -365,7 +366,9 @@ export function MembersPage() {
                 <tr key={member.id}>
                   <td><strong>{member.fullName}</strong></td>
                   <td className="member-code">{member.memberCode}</td>
-                  <td><span className={`member-status member-status-${member.status}`}>{statusLabels[member.status]}</span></td>
+                  <td><span className={`member-status member-status-${member.status}`}>{statusLabels[member.status]}</span>
+                    {typeof member.pinEnrolled === 'boolean' && <div>{member.pinEnrolled ? 'PIN enrolled' : 'PIN setup required'}</div>}
+                  </td>
                   <td>{new Date(member.createdAt).toLocaleDateString('en-PH', {
                     year: 'numeric', month: 'short', day: 'numeric', timeZone: 'Asia/Manila',
                   })}</td>
@@ -377,8 +380,8 @@ export function MembersPage() {
                       setApprovalMember(member);
                     }} aria-label={`Approve registration for ${member.fullName}, ${member.memberCode}`}>Approve registration</button>
                   )}{member.status === 'active' && <div className="payment-row-actions">
-                    <button type="button" className="secondary-button" disabled={submitting} onClick={() => setPinHandoff({ member, purpose: 'enrollment' })}>PIN setup link</button>
-                    <button type="button" className="secondary-button" disabled={submitting} onClick={() => setPinHandoff({ member, purpose: 'reset' })}>PIN reset link</button>
+                    {member.pinEnrolled !== true && <button type="button" className="secondary-button" disabled={submitting} onClick={() => setPinHandoff({ member, purpose: 'enrollment' })}>PIN setup link</button>}
+                    {member.pinEnrolled !== false && <button type="button" className="secondary-button" disabled={submitting} onClick={() => setPinHandoff({ member, purpose: 'reset' })}>PIN reset link</button>}
                   </div>}</td>
                 </tr>
               ))}
@@ -397,7 +400,10 @@ export function MembersPage() {
         New registrations are saved as <strong>Pending</strong>. No payment or membership is created by registration.
       </p>
 
-      {pinHandoff && <PinHandoffDialog member={pinHandoff.member} purpose={pinHandoff.purpose} onClose={() => setPinHandoff(null)} />}
+      {pinHandoff && <PinHandoffDialog member={pinHandoff.member} purpose={pinHandoff.purpose} onClose={() => {
+        setPinHandoff(null);
+        setRefresh((current) => current + 1);
+      }} />}
 
       {approvalMember && (
         <div className="member-modal-backdrop" role="presentation" onMouseDown={(event) => {

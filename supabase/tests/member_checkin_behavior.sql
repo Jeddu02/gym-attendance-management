@@ -3,6 +3,9 @@
 \set ON_ERROR_STOP on
 BEGIN;
 SET LOCAL TIME ZONE 'America/New_York';
+\if :{?usability}
+SET LOCAL gymforce.test_member_feedback = 'on';
+\endif
 DO $guard$
 BEGIN
     IF current_database()<>'gymforce_batch1_synthetic'
@@ -41,15 +44,35 @@ DECLARE
     v_owner constant uuid:='00000000-0000-4000-8000-000000000001';
     v_phc constant text:='$argon2id$v=19$m=65536,t=3,p=1$c3ludGhldGljLXNhbHQ$ZmFrZS12ZXJpZmllci1ub3QtYS1yZWFsLXBpbg';
     v_member jsonb; v_candidate jsonb; v_mobile_candidate jsonb; v_plan jsonb; v_purchase jsonb; v_payment jsonb; v_result jsonb;
+    v_feedback boolean := current_setting('gymforce.test_member_feedback', true) IS NOT DISTINCT FROM 'on';
+    v_expected_duplicate jsonb := '{"accepted":true}'::jsonb;
 BEGIN
+    IF v_feedback THEN v_expected_duplicate := '{"accepted":true,"alreadyRecorded":true}'::jsonb; END IF;
     v_member:=api.owner_register_member(v_owner,'Member check-in synthetic',decode(repeat('91',32),'hex'),decode(repeat('92',32),'hex'));
     PERFORM set_config('gymforce.checkin_member',v_member->>'id',true);
     PERFORM set_config('gymforce.checkin_code',v_member->>'member_code',true);
     IF api.prepare_member_checkin(v_member->>'member_code',NULL) IS NOT NULL THEN
         RAISE EXCEPTION 'Unenrolled member had a credential candidate';
     END IF;
+    IF v_feedback THEN
+        v_result := api.owner_list_members(v_owner, v_member->>'member_code')->0;
+        IF v_result->'pinEnrolled' IS DISTINCT FROM 'false'::jsonb THEN RAISE EXCEPTION 'Unenrolled PIN status incorrect'; END IF;
+        BEGIN
+            PERFORM api.owner_list_members('00000000-0000-4000-8000-000000000002');
+            RAISE EXCEPTION 'Non-Owner could read the member directory';
+        EXCEPTION WHEN insufficient_privilege THEN NULL;
+        END;
+    END IF;
     PERFORM api.owner_create_verified_pin_enrollment_token(v_owner,(v_member->>'id')::uuid,repeat('c',64),'Synthetic in-person identity verified');
     PERFORM api.member_enroll_pin(repeat('c',64),v_phc);
+    IF v_feedback THEN
+        v_result := api.owner_list_members(v_owner, v_member->>'member_code')->0;
+        IF v_result->'pinEnrolled' IS DISTINCT FROM 'true'::jsonb
+           OR (SELECT array_agg(key ORDER BY key) FROM jsonb_object_keys(v_result) AS key)
+               IS DISTINCT FROM ARRAY['createdAt','fullName','id','memberCode','pinEnrolled','status'] THEN
+            RAISE EXCEPTION 'Owner PIN status missing or member directory returned unexpected fields';
+        END IF;
+    END IF;
     v_candidate:=api.prepare_member_checkin(v_member->>'member_code',NULL);
     v_mobile_candidate:=api.prepare_member_checkin(NULL,decode(repeat('91',32),'hex'));
     IF v_candidate->>'memberId' IS DISTINCT FROM v_member->>'id'
@@ -72,6 +95,7 @@ BEGIN
     v_result:=api.commit_member_checkin((v_member->>'id')::uuid,1);
     IF v_result->>'accepted' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'Unpaid approved member checked in'; END IF;
     v_payment:=api.owner_record_membership_payment(v_owner,gen_random_uuid(),(v_purchase->>'id')::uuid,300,'cash',NULL);
+    PERFORM set_config('gymforce.checkin_payment',v_payment->>'id',true);
     PERFORM api.owner_confirm_membership_payment(v_owner,(v_payment->>'id')::uuid,true);
     v_result:=api.commit_member_checkin((v_member->>'id')::uuid,1);
     IF v_result->>'accepted' IS DISTINCT FROM 'false' THEN RAISE EXCEPTION 'Undated paid purchase checked in'; END IF;
@@ -80,7 +104,7 @@ BEGIN
     v_result:=api.commit_member_checkin((v_member->>'id')::uuid,1);
     IF v_result IS DISTINCT FROM '{"accepted":true}'::jsonb THEN RAISE EXCEPTION 'Eligible member check-in failed'; END IF;
     v_result:=api.commit_member_checkin((v_member->>'id')::uuid,1);
-    IF v_result IS DISTINCT FROM '{"accepted":true}'::jsonb THEN RAISE EXCEPTION 'Duplicate did not return same generic acceptance'; END IF;
+    IF v_result IS DISTINCT FROM v_expected_duplicate THEN RAISE EXCEPTION 'Duplicate check-in outcome incorrect'; END IF;
 END;
 $prepare_and_commit$;
 RESET ROLE;
@@ -128,23 +152,16 @@ BEGIN
         AND membership_purchase_id=current_setting('gymforce.checkin_purchase')::uuid) THEN
         RAISE EXCEPTION 'Credential reset/retry rewrote original attendance';
     END IF;
-    -- Documented synthetic invalidation, not a new application correction API.
-    INSERT INTO private.attendance_validity_resolutions(attendance_id,prior_status,new_status,reason,resolved_by)
-    VALUES(current_setting('gymforce.checkin_attendance')::uuid,'valid','invalidated_correction',
-        'Synthetic historical invalidation: test that public retries cannot restore validity',
-        '00000000-0000-4000-8000-000000000001');
-    UPDATE private.attendance_checkins SET attendance_status='invalidated_correction'
-    WHERE id=current_setting('gymforce.checkin_attendance')::uuid;
-    PERFORM api.append_audit_event('attendance','00000000-0000-4000-8000-000000000001',
-        'test.synthetic_attendance_invalidated','attendance',current_setting('gymforce.checkin_attendance'),
-        '{"reason":"Synthetic invalidation fixture; no automatic restoration allowed"}');
     SET LOCAL ROLE service_role;
+    PERFORM api.owner_void_payment_confirmation(
+        '00000000-0000-4000-8000-000000000001', current_setting('gymforce.checkin_payment')::uuid,
+        'Synthetic payment confirmation error', 'SYNTHETIC-CHECKIN-CORRECTION', false);
     v_result:=api.commit_member_checkin(current_setting('gymforce.checkin_member')::uuid,2);
     RESET ROLE;
     IF v_result->>'accepted' IS DISTINCT FROM 'false'
        OR (SELECT count(*) FROM private.attendance_checkins WHERE member_id=current_setting('gymforce.checkin_member')::uuid)<>1
        OR NOT EXISTS(SELECT 1 FROM private.attendance_checkins WHERE id=current_setting('gymforce.checkin_attendance')::uuid
-          AND attendance_status='invalidated_correction') THEN
+          AND attendance_status='invalidated_payment') THEN
         RAISE EXCEPTION 'Public retry silently restored invalidated eligibility or replaced history';
     END IF;
 END;

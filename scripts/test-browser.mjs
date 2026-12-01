@@ -38,6 +38,7 @@ const claimAttempts = [];
 const recoverySnapshots = new Map();
 let expectedResetToken = 'A'.repeat(43); let resetSuccess = false;
 let memberNetworkFailure = false;
+let memberResult = 'denied';
 let publicNetworkFailure = false;
 const unavailableRoutes = new Set(['owner-list-members', 'owner-list-membership-plans', 'owner-list-membership-purchases', 'owner-attendance', 'owner-receipt-review', 'owner-cash', 'owner-attendance-claims']);
 async function until(check, description, timeout = 15000) {
@@ -135,7 +136,8 @@ try {
       const input = JSON.parse(request.postData);
       assert.deepEqual(Object.keys(input).sort(), ['identifier', 'pin']);
       if (memberNetworkFailure) { await send('Fetch.failRequest', { requestId, errorReason: 'ConnectionReset' }); return; }
-      await respond(400, { success: false, message: 'CHECKIN_UNAVAILABLE' });
+      if (memberResult === 'denied') await respond(400, { success: false, message: 'CHECKIN_UNAVAILABLE' });
+      else await respond(200, { success: true, message: 'CHECKIN_ACCEPTED', ...(memberResult === 'duplicate' ? { alreadyRecorded: true } : {}) });
     } else if (url.pathname === '/functions/v1/public-walkin-recovery') {
       const input = JSON.parse(request.postData);
       assert.match(input.capability, /^[A-Za-z0-9_-]{43}$/);
@@ -202,8 +204,14 @@ try {
   memberNetworkFailure = true;
   await evaluate(`(() => { const el=document.getElementById('checkin-pin'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'123456');el.dispatchEvent(new Event('input',{bubbles:true})); })()`);
   await evaluate('document.querySelector("#entrance-member-panel form").requestSubmit()');
-  await until(async () => await textIncludes('Reconnect and retry') && await evaluate('document.querySelector("#checkin-pin").value === "" && !document.querySelector("#entrance-member-panel button[type=submit]").disabled'), 'Interrupted request clears PIN and releases the form');
+  await until(async () => await textIncludes('Member check-in is temporarily unavailable') && await evaluate('document.querySelector("#checkin-pin").value === "" && !document.querySelector("#entrance-member-panel button[type=submit]").disabled'), 'Interrupted request clears PIN and releases the form');
   memberNetworkFailure = false;
+  for (const [result, message] of [['fresh', 'Check-in accepted for today.'], ['duplicate', 'Your attendance was already recorded today.']]) {
+    memberResult = result;
+    await evaluate(`(() => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; for (const [id,value] of [['checkin-identifier','MBR-ABCDEF123456'],['checkin-pin','123456']]) { const el=document.getElementById(id); set.call(el,value); el.dispatchEvent(new Event('input',{bubbles:true})); } })()`);
+    await evaluate('document.querySelector("#entrance-member-panel form").requestSubmit()');
+    await until(() => textIncludes(message), `Member check-in ${result} feedback`);
+  }
   const touchTarget = await evaluate('(() => { const r=document.getElementById("entrance-walkin-tab").getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2}; })()');
   await cdp('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [touchTarget] });
   await cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });

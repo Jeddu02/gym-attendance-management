@@ -31,7 +31,8 @@ const headers = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
 };
-const respond = (status: number, accepted = false, extra: Record<string, string> = {}) => new Response(JSON.stringify(publicMemberCheckinOutcome(accepted)), { status, headers: { ...headers, ...extra } });
+const respond = (status: number, accepted = false, extra: Record<string, string> = {}, alreadyRecorded = false) =>
+  new Response(JSON.stringify(publicMemberCheckinOutcome(accepted, alreadyRecorded)), { status, headers: { ...headers, ...extra } });
 
 // Fixed diagnostic codes only. Never include identifiers, PINs, tokens, keys,
  // provider responses, RPC payloads or exception details.
@@ -120,6 +121,6 @@ Deno.serve(withBrowserCors(appOrigin, async (request: Request): Promise<Response
       },
     });
     if (result.status === 503) return reportUnavailable(stage);
-    return respond(result.status, result.accepted, result.retryAfterSeconds ? { "Retry-After": String(result.retryAfterSeconds) } : {});
+    return respond(result.status, result.accepted, result.retryAfterSeconds ? { "Retry-After": String(result.retryAfterSeconds) } : {}, result.alreadyRecorded);
   } catch { return reportUnavailable(stage); }
 }));

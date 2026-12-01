@@ -86,17 +86,25 @@ export function EntrancePage() {
       if (!mounted.current) return;
       if (error) {
         const context = 'context' in error ? error.context : undefined;
-        if (context instanceof Response && context.status === 503) {
-          setCheckinMessage('Member check-in is unavailable. Please speak with the Owner.');
-          return;
+        if (context instanceof Response) {
+          if (context.status === 400 || context.status === 403) {
+            setCheckinMessage('Check-in could not be completed. Review your details or speak with the Owner.');
+            return;
+          }
+          if (context.status === 429) {
+            setCheckinMessage('Check-in is busy. Wait a minute and try again.');
+            return;
+          }
         }
         throw error;
       }
       if (data?.success !== true || data?.message !== 'CHECKIN_ACCEPTED') throw new Error('Check-in unavailable');
       setIdentifier('');
-      setCheckinMessage('Check-in accepted for today.');
+      setCheckinMessage(data.alreadyRecorded === true
+        ? 'Your attendance was already recorded today.'
+        : 'Check-in accepted for today.');
     } catch {
-      if (mounted.current) setCheckinMessage('Check-in could not be completed. Reconnect and retry, or speak with the Owner.');
+      if (mounted.current) setCheckinMessage('Member check-in is temporarily unavailable. Try again or speak with the Owner.');
     } finally {
       checkinInFlight.current = false;
       if (mounted.current) {

@@ -27,7 +27,11 @@ function load(): Promise<WidgetApi> {
   }).catch((error: unknown) => { loading = undefined; throw error; });
   return loading;
 }
-export function TurnstileChallenge({siteKey, onToken}: {siteKey: string; onToken: (token: string) => void}) {
+export function TurnstileChallenge({siteKey, onToken, action = 'member_checkin'}: {
+  siteKey: string;
+  onToken: (token: string) => void;
+  action?: 'member_checkin' | 'walkin_request';
+}) {
   const element = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
@@ -40,7 +44,7 @@ export function TurnstileChallenge({siteKey, onToken}: {siteKey: string; onToken
       if (!active || !element.current) return;
       instance = ready;
       widget = ready.render(element.current, {
-        sitekey: siteKey, action: 'member_checkin', 'response-field': false,
+        sitekey: siteKey, action, 'response-field': false,
         callback: (token) => { if (active) {setFailed(false); onToken(token);} },
         'expired-callback': () => { if (active) onToken(''); },
         'error-callback': () => { if (active) {onToken(''); setFailed(true);} },
@@ -48,6 +52,6 @@ export function TurnstileChallenge({siteKey, onToken}: {siteKey: string; onToken
       });
     }).catch(() => { if (active) {onToken(''); setFailed(true);} });
     return () => { active = false; if (widget !== undefined) instance?.remove(widget); onToken(''); };
-  }, [siteKey, onToken, attempt]);
+  }, [siteKey, onToken, action, attempt]);
   return <div className="field"><div ref={element}/>{failed && <><p role="status">Security check unavailable. Retry or ask the Owner.</p><button className="secondary-button" type="button" onClick={() => {setFailed(false); setAttempt(n => n+1);}}>Retry security check</button></>}</div>;
 }

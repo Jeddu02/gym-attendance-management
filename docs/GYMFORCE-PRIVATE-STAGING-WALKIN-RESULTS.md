@@ -46,3 +46,38 @@ records and zero walk-in allocations after rollback of the Owner tests.
 Reclamation of an unlocked expired lease was verified. The hosted
 concurrent maintenance check did not capture independent evidence that
 the expired lease was held for the sweep, so that assertion remains open.
+
+## Private browser candidate
+
+The review branch adds a separate trial build that renders
+`/private-walkin-trial` only on the exact preview origin
+`https://private-walkin-trial.gymforce-staging.pages.dev`, paired with the
+staging Supabase project. A development-only loopback configuration exercises
+the same form with synthetic inputs. The separate preview origin keeps its
+browser recovery records isolated from the public QR origin.
+
+The browser requests the `walkin_request` Turnstile action and consumes a
+fresh challenge for each create, lookup, or retry. Tester proof is entered
+in the form and stays in memory. The private Edge wrapper checks the origin,
+staging project, expiry, hashed tester proof, and Cloudflare hostname/action
+before invoking the pinned admission and recovery handler. The 2,048-byte
+JSON limit and ten-second processing budget still apply. The public route
+and public bundle keep their existing release gates.
+
+The Chrome fixture verified that the form waits for tester proof and a
+challenge, preserves its operation after a lost response and page reload,
+and recovers it with a new challenge without creating a second request.
+The generated Edge bundle passed synthetic verifier tests, including
+denial of member-check-in tokens and tokens for the public hostname.
+
+Hosted browser acceptance requires the exact Cloudflare Pages preview and a
+real Turnstile widget authorized for that hostname. Set the preview-only
+`VITE_PRIVATE_WALKIN_TRIAL_ENDPOINT`, the staging Supabase URL and publishable
+key, and the corresponding `VITE_TURNSTILE_SITE_KEY`. Keep the Turnstile
+secret server-side. The renderer at
+`scripts/recovery/render-private-walkin-trial.mjs` accepts the private Edge
+slug, tester proof SHA-256 and expiration time in milliseconds. It assembles
+the verified source into a staging-only deployment payload with JWT
+verification enabled. Use a fresh short-lived tester code and remove the
+temporary endpoint after the hosted test. No trial secrets belong in the
+browser build, Git, URLs, or logs.

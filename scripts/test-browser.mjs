@@ -19,6 +19,13 @@ await new Promise((done) => reservation.close(done));
 const origin = `http://127.0.0.1:${port}`;
 const syntheticEnvironment = { ...process.env, VITE_SUPABASE_URL: origin, VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_synthetic_browser_test' };
 const production = process.argv.includes('--production');
+const privateTrial = process.argv.includes('--private-walkin-trial');
+const trialEndpoint = 'private-walkin-trial-0123456789';
+if (privateTrial && production) throw Error('The private trial fixture requires the development server');
+if (privateTrial) Object.assign(syntheticEnvironment, {
+  VITE_PRIVATE_WALKIN_TRIAL_ENDPOINT: trialEndpoint,
+  VITE_TURNSTILE_SITE_KEY: 'synthetic-widget-site-key',
+});
 if (production) {
   const build = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--outDir', resolve(run, 'dist')], {
     cwd: root, windowsHide: true, stdio: 'ignore', env: syntheticEnvironment,
@@ -36,6 +43,7 @@ let ownerStatusCalls = 0; let ownerStatusGate; let ownerStatusDenied = false;
 let publicResponsePatch = null; let publicCalls = 0; let resetCalls = 0;
 const claimAttempts = [];
 const recoverySnapshots = new Map();
+const trialTokens = new Set();
 let expectedResetToken = 'A'.repeat(43); let resetSuccess = false;
 let memberNetworkFailure = false;
 let memberResult = 'denied';
@@ -93,6 +101,21 @@ try {
   async function handleRequest({ requestId, request }, sessionId) {
     const send = (method, params) => cdp(method, params, sessionId);
     const url = new URL(request.url);
+    if (privateTrial && url.href === 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit') {
+      const script = `window.turnstile={render(element, options) {
+        if (options.action !== 'walkin_request') throw Error('Unexpected trial challenge action');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = 'Complete synthetic challenge';
+        button.onclick = () => options.callback(crypto.randomUUID());
+        element.append(button);
+        return 'fixture';
+      },remove() {}};`;
+      await send('Fetch.fulfillRequest', { requestId, responseCode: 200,
+        responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }],
+        body: Buffer.from(script).toString('base64') });
+      return;
+    }
     if (url.origin !== origin) { externalAttempts++; await send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }); return; }
     const respond = async (status, body) => send('Fetch.fulfillRequest', { requestId, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Cache-Control', value: 'no-store' }], body: Buffer.from(JSON.stringify(body)).toString('base64') });
     if (url.pathname.startsWith('/functions/v1/') && unavailableRoutes.has(url.pathname.split('/').at(-1))) { await respond(503, { error: 'SERVICE_UNAVAILABLE' }); return; }
@@ -138,8 +161,17 @@ try {
       if (memberNetworkFailure) { await send('Fetch.failRequest', { requestId, errorReason: 'ConnectionReset' }); return; }
       if (memberResult === 'denied') await respond(400, { success: false, message: 'CHECKIN_UNAVAILABLE' });
       else await respond(200, { success: true, message: 'CHECKIN_ACCEPTED', ...(memberResult === 'duplicate' ? { alreadyRecorded: true } : {}) });
-    } else if (url.pathname === '/functions/v1/public-walkin-recovery') {
+    } else if (url.pathname === '/functions/v1/public-walkin-recovery' || (privateTrial && url.pathname === '/functions/v1/' + trialEndpoint)) {
       const input = JSON.parse(request.postData);
+      if (privateTrial) {
+        assert.equal(url.pathname, '/functions/v1/' + trialEndpoint);
+        const headers = new Headers(request.headers);
+        assert.equal(headers.get('x-gymforce-trial-proof'), 'a'.repeat(64));
+        const token = headers.get('x-gymforce-turnstile');
+        assert.match(token, /^[a-f0-9-]{36}$/);
+        assert.ok(!trialTokens.has(token), 'Every attempt needs a fresh challenge');
+        trialTokens.add(token);
+      }
       assert.match(input.capability, /^[A-Za-z0-9_-]{43}$/);
       assert.ok(['create','lookup'].includes(input.action));
       const existing = recoverySnapshots.get(input.capability);
@@ -168,6 +200,42 @@ try {
   const browserVersion = await cdp('Browser.getVersion');
   await cdp('Emulation.setUserAgentOverride', { userAgent: `Mozilla/5.0 (Linux; Android 14; Synthetic Test Device) AppleWebKit/537.36 (KHTML, like Gecko) ${browserVersion.product.replace('HeadlessChrome', 'Chrome')} Mobile Safari/537.36`, platform: 'Android' });
   await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+  if (privateTrial) {
+    const unlocked = 'document.querySelector("#entrance-walkin-panel button[type=submit]")';
+    const proof = `(() => { const el = document.querySelector('#walkin-trial-proof');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, '${'a'.repeat(64)}');
+      el.dispatchEvent(new Event('input', {bubbles:true})); })()`;
+    const complete = 'Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="Complete synthetic challenge")';
+    await navigate('/private-walkin-trial');
+    await until(() => textIncludes('Private walk-in test'), 'private trial renders');
+    await until(() => evaluate(`Boolean(${complete})`), 'challenge widget fixture ready');
+    assert.equal(await evaluate(unlocked + '.disabled'), true);
+    await evaluate(proof);
+    assert.equal(await evaluate(unlocked + '.disabled'), true);
+    await evaluate(complete + '.click()');
+    await until(() => evaluate('!' + unlocked + '.disabled'), 'trusted input and challenge enable submission');
+    publicNetworkFailure = true;
+    publicUnavailable = false;
+    await evaluate(unlocked + '.click()');
+    await until(() => textIncludes('The request outcome could not be verified.'), 'lost acknowledgement leaves the browser uncertain');
+    assert.equal(publicCalls, 1);
+    publicNetworkFailure = false;
+    await navigate('/private-walkin-trial');
+    await until(() => textIncludes('Recover existing request'), 'reload retains saved request');
+    assert.equal(await evaluate('document.querySelector("#walkin-trial-proof").value'), '');
+    await evaluate(proof);
+    await until(() => evaluate(`Boolean(${complete})`), 'recovery challenge widget ready');
+    await evaluate(complete + '.click()');
+    await evaluate('Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="Recover existing request").click()');
+    await until(() => textIncludes('Synthetic request saved.'), 'browser recovers original request');
+    assert.equal(publicCalls, 1);
+    assert.equal(recoverySnapshots.size, 1);
+    assert.equal(trialTokens.size, 2);
+    assert.equal(errors.length, 0, errors.join('; '));
+    assert.equal(externalAttempts, 0);
+    console.log('PASS: private browser trial gates submission, renews challenge, and recovers the same request after a lost response and reload. Synthetic Turnstile and API fixtures.');
+    process.exitCode = 0;
+  } else {
   await navigate('/entrance');
   try {
     await until(() => textIncludes('Member ID or registered mobile number'), 'entrance form', production ? 15000 : 60000);
@@ -566,6 +634,7 @@ try {
   assert.equal(externalAttempts, 0, 'All app network must remain on the synthetic loopback origin');
   console.log('PASS: mobile entrance/all Owner navigation without overflow, failed-list recovery and empty-state distinctions, seven uncertain public outcomes locked against repeated submit, five malformed walk-in snapshots rejected without false pending confirmation, payable pagination, PIN clearing, provisional walk-in, four invalid reset-link lengths blocked, valid reset failure/secret clearing, same-document replacement links clear stale fields/errors/completion and use the replacement token, fragment removal, signed-out screen, exact local QR preview and no external app requests. Synthetic API/Auth fixtures only; no Auth/RLS certification.');
   console.log(`Synthetic screenshot retained in .cache/${run.split(/[\\/]/).at(-1)}/entrance-mobile.png`);
+  }
 } finally {
   if (socket?.readyState === WebSocket.OPEN) { try { await cdp('Browser.close'); } catch { /* closing terminates its socket */ } socket.close(); }
   browser?.kill(); server.kill();

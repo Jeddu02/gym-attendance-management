@@ -14,13 +14,18 @@ const localRecovery = (() => {
 
 const methods: Record<PaymentMethod, string> = { cash: 'Cash', gcash: 'GCash', bank_transfer: 'Bank transfer' };
 
-export function EntrancePage() {
-  const [section, setSection] = useState<'member' | 'walkin'>('member');
+export function EntrancePage({ privateWalkinEndpoint }: { privateWalkinEndpoint?: string }) {
+  const walkinAvailable = Boolean(privateWalkinEndpoint) || localRecovery;
+  const [section, setSection] = useState<'member' | 'walkin'>(privateWalkinEndpoint ? 'walkin' : 'member');
   const [online, setOnline] = useState(() => navigator.onLine);
   const [identifier, setIdentifier] = useState('');
   const [pin, setPin] = useState('');
   const [challengeToken, setChallengeToken] = useState('');
   const [challengeGeneration, setChallengeGeneration] = useState(0);
+  const [trialProof, setTrialProof] = useState('');
+  const [walkinToken, setWalkinToken] = useState('');
+  const [walkinChallengeGeneration, setWalkinChallengeGeneration] = useState(0);
+  const walkinAuthorized = !privateWalkinEndpoint || (/^[0-9a-f]{64}$/.test(trialProof) && Boolean(walkinToken));
   const [checkinBusy, setCheckinBusy] = useState(false);
   const [checkinMessage, setCheckinMessage] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
@@ -123,8 +128,8 @@ export function EntrancePage() {
   }
 
   async function submitWalkin(action: 'create' | 'lookup') {
-    if (!localRecovery) {setMessage('Hosted walk-in recovery is unavailable. Please speak with the Owner.'); return;}
-    if (inFlight.current || !navigator.onLine || !storageReady) return;
+    if (!walkinAvailable) {setMessage('Hosted walk-in recovery is unavailable. Please speak with the Owner.'); return;}
+    if (inFlight.current || !navigator.onLine || !storageReady || !walkinAuthorized) return;
     inFlight.current = true;
     setBusy(true);
     setMessage('');
@@ -143,7 +148,8 @@ export function EntrancePage() {
       }
       if (!navigator.onLine) throw new Error('Public recovery requires internet');
       creationAttempted.current = true;
-      const { data, error } = await client.functions.invoke('public-walkin-recovery', {
+      const { data, error } = await client.functions.invoke(privateWalkinEndpoint ?? 'public-walkin-recovery', {
+        ...(privateWalkinEndpoint ? { headers: { 'x-gymforce-trial-proof': trialProof, 'x-gymforce-turnstile': walkinToken } } : {}),
         method: 'POST', body: action === 'create'
           ? { action, capability: active.capability, paymentMethod: active.paymentMethod }
           : { action, capability: active.capability },
@@ -181,7 +187,13 @@ export function EntrancePage() {
       }
     } finally {
       inFlight.current = false;
-      if (mounted.current) setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+        if (privateWalkinEndpoint) {
+          setWalkinToken('');
+          setWalkinChallengeGeneration(value => value + 1);
+        }
+      }
     }
   }
 
@@ -190,9 +202,9 @@ export function EntrancePage() {
       <section className="login-panel">
         <div className="brand-mark">G</div>
         <p className="eyebrow">GYM ENTRANCE</p>
-        <h1>Welcome to GYMFORCE</h1>
-        <p className="login-subtitle">Choose member check-in or a provisional walk-in request.</p>
-        <div className="member-modal-actions" role="tablist" aria-label="Entrance options" onKeyDown={(event) => {
+        <h1>{privateWalkinEndpoint ? 'Private walk-in test' : 'Welcome to GYMFORCE'}</h1>
+        <p className="login-subtitle">{privateWalkinEndpoint ? 'Use a test request. Do not make a payment.' : 'Choose member check-in or a provisional walk-in request.'}</p>
+        {!privateWalkinEndpoint && <div className="member-modal-actions" role="tablist" aria-label="Entrance options" onKeyDown={(event) => {
           if (busy || checkinBusy || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
           event.preventDefault();
           const next = event.key === 'Home' ? 'member' : event.key === 'End' ? 'walkin' : section === 'member' ? 'walkin' : 'member';
@@ -210,7 +222,7 @@ export function EntrancePage() {
             setIdentifier('');
             setCheckinMessage('');
           }}>{option === 'member' ? 'Member check-in' : 'Walk-in visit'}</button>)}
-        </div>
+        </div>}
         {!online && <p className="feedback" role="status">You are offline. Member check-in and walk-in requests require internet access. Nothing will be queued or confirmed offline.</p>}
         {section === 'member' ? (
           <section id="entrance-member-panel" role="tabpanel" aria-labelledby="entrance-member-tab">
@@ -223,19 +235,29 @@ export function EntrancePage() {
             </form>
             {checkinMessage && <p className="feedback" role="status" aria-live="polite">{checkinMessage}</p>}
           </section>
-        ) : <section id="entrance-walkin-panel" role="tabpanel" aria-labelledby="entrance-walkin-tab">
+        ) : <section id="entrance-walkin-panel" role={privateWalkinEndpoint ? undefined : 'tabpanel'} aria-labelledby={privateWalkinEndpoint ? undefined : 'entrance-walkin-tab'}>
         <p className="security-note">The Owner must confirm actual receipt of payment before walk-in attendance is valid.</p>
-        {!localRecovery ? <p role="status">Online walk-in recovery is not yet available. Ask the Owner before paying or submitting another request.</p> : request ? (
+        {privateWalkinEndpoint && !request && <div className="field">
+          <label htmlFor="walkin-trial-proof">Tester access code</label>
+          <input id="walkin-trial-proof" type="password" autoComplete="off" maxLength={64} value={trialProof}
+            disabled={busy} onChange={(event) => setTrialProof(event.target.value)} />
+          {online && (siteKey
+            ? <TurnstileChallenge key={walkinChallengeGeneration} siteKey={siteKey} action="walkin_request" onToken={setWalkinToken} />
+            : <p role="status">Security check unavailable.</p>)}
+        </div>}
+        {!walkinAvailable ? <p role="status">Online walk-in recovery is not yet available. Ask the Owner before paying or submitting another request.</p> : request ? (
           <section aria-label="Pending walk-in request">
             <h2>Awaiting Owner confirmation</h2>
             <dl>
-              <dt>Walk-in fee</dt><dd>{formatPhp(request.feePhp)}</dd>
+              <dt>{privateWalkinEndpoint ? 'Simulated walk-in fee' : 'Walk-in fee'}</dt><dd>{formatPhp(request.feePhp)}</dd>
               <dt>Payment method</dt><dd>{methods[request.paymentMethod]}</dd>
               <dt>Request reference</dt><dd className="payment-reference">{request.id}</dd>
               <dt>Server expiry (Asia/Manila)</dt><dd>{new Date(request.expiresAt).toLocaleString('en-PH', { timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short' })}</dd>
             </dl>
-            <p className="feedback" role="status">Show this reference to the Owner. This request does not confirm payment or attendance.</p>
-            <p className="security-note">The server checks expiry when the Owner confirms payment. Expired requests cannot be reused. If you already paid, keep this reference and ask the Owner to review the receipt.</p>
+            <p className="feedback" role="status">{privateWalkinEndpoint
+              ? 'Synthetic request saved. No payment or attendance was recorded.'
+              : 'Show this reference to the Owner. This request does not confirm payment or attendance.'}</p>
+            {!privateWalkinEndpoint && <p className="security-note">The server checks expiry when the Owner confirms payment. Expired requests cannot be reused. If you already paid, keep this reference and ask the Owner to review the receipt.</p>}
           </section>
         ) : (
           <form onSubmit={createRequest}>
@@ -245,12 +267,12 @@ export function EntrancePage() {
                 {Object.entries(methods).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </div>
-            <button type="submit" className="primary-button" disabled={busy || uncertain || !online || !storageReady}>{busy ? 'Requesting...' : uncertain ? 'Owner review required' : 'Request a walk-in visit'}</button>
+            <button type="submit" className="primary-button" disabled={busy || uncertain || !online || !storageReady || !walkinAuthorized}>{busy ? 'Requesting...' : uncertain ? 'Owner review required' : 'Request a walk-in visit'}</button>
           </form>
         )}
-        {localRecovery && hasActive && !request && <div className="member-modal-actions">
-          <button type="button" className="secondary-button" disabled={busy || !online} onClick={() => void submitWalkin('lookup')}>Recover existing request</button>
-          <button type="button" className="secondary-button" disabled={busy || !online || closed} onClick={() => void submitWalkin('create')}>Retry same request</button>
+        {walkinAvailable && hasActive && !request && <div className="member-modal-actions">
+          <button type="button" className="secondary-button" disabled={busy || !online || !walkinAuthorized} onClick={() => void submitWalkin('lookup')}>Recover existing request</button>
+          <button type="button" className="secondary-button" disabled={busy || !online || closed || !walkinAuthorized} onClick={() => void submitWalkin('create')}>Retry same request</button>
         </div>}
         {message && <p className="feedback" role="status" aria-live="polite">{message}</p>}
         </section>}

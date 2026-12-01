@@ -519,7 +519,7 @@ revisions. Review and CI are tracked in [draft PR #6](https://github.com/Jeddu02
 | --- | --- | --- | --- | --- | --- |
 | A | Reconcile repository, Edge and database | Verified | Staging PostgreSQL 17.12, 37 recorded core stages, 21 Edge routes. Member check-in v29. Legacy walk-in request v25, Owner walk-ins v24. No hosted recovery/inlet RPCs. | Public staging showed the walk-in recovery hold. | Preserve the verified baseline and compare the deployment IDs at release time. |
 | B | Phase 6.1 and 6.1B installation authority | Verified | Both rendered add-ons installed on disposable PostgreSQL 17.12 as non-superuser `postgres`, with synthetic provider ADMIN-only edges matching the staging metadata. Both native SQL suites passed. | Hosted application of this candidate is gated. | Verify the exact hosted baseline, approve the installation authority and qualify the runtime before applying. |
-| B | Hosted public recovery Edge and ingress | Blocked | Current handler remains loopback-only. The staging Data API `authenticator` role lists `statement_timeout=8s` and `lock_timeout=8s`. Admission requires at most 1s/100ms and execution at most 5s/500ms. | Request-scoped deadlines and a dropped acknowledgement passed on isolated PostgREST 16.6. Managed staging gateway behavior, policy thresholds and maintenance/alerts still require qualification. | Review a staging-only scope for the gateway hoisting setting. Prove provider pool reuse, cancellation/commit behavior, monitoring and Turnstile. |
+| B | Hosted public recovery Edge and ingress | Blocked | Current handler remains loopback-only. The staging Data API `authenticator` role lists `statement_timeout=8s` and `lock_timeout=8s`. Admission requires at most 1s/100ms and execution at most 5s/500ms. | Managed staging timeout probes passed. The actual hosted walk-in handler, policy thresholds, maintenance, and alerts still require qualification. | Review the private trial settings and verify cancellation/commit behavior, monitoring and Turnstile on the actual hosted flow. |
 | C | Public walk-in UX and reconciliation | Blocked | Synthetic Chromium confirms a shared operation across tabs, uncertainty blocks resubmission, and malformed responses cannot become pending payment references. Native recovery and ingress suites pass. The three-method SQL fixture reconciles confirmed cash, GCash and bank transfer with attendance and income. | Hosted recovery must pass before the public form is enabled. | Test hosted synthetic cash, GCash and bank transfer, recovered requests and Owner-confirmed payment/attendance/report totals. |
 | D | Duplicate check-in and Owner PIN status | Verified | `baf3d93` adds a success-only duplicate flag, generic denial and temporary failure feedback, and Owner-only PIN status/actions. `d8279a8` preserves historical fixtures and adds a focused PostgreSQL test. Chromium verifies fresh and duplicate UI feedback. | Hosted staging acceptance pending. | Apply the separately reviewed SQL, deploy the matching member Edge bundle and PWA, and smoke test using synthetic data. |
 | E | Application, SQL and integration tests | Testing | 59 Node tests, 10 recovery/ingress handler tests, lint, TypeScript, production PWA build and source boundary checks passed. Production Chromium with synthetic APIs passed. Native PG17 replayed all 37 core stages and the new SQL. The 109 Deno tests and all 22 Edge type checks passed. The focused member feedback, PIN, provisional claims, receipts, cash, reporting and three-method walk-in SQL tests passed. | The old native historical membership fixture fails on its direct payment-allocation insert. Full hosted Auth/Edge/Data API/Android acceptance remains open. | Resolve the old historical fixture's allocation failure and finish hosted and device checks. |
@@ -587,6 +587,17 @@ boundaries. Qualify the hosted settings and all fault cases while public
 walk-in stays disabled. The Owner must approve the staging configuration
 scope, hosted ingress thresholds, and the alert destination and retention
 before public recovery is eligible for release.
+
+### Managed staging timeout trial and private acceptance plan
+
+The managed staging gateway passed both timeout tiers on synthetic,
+service-only probes, including after the original gateway settings were
+restored. A follow-up request succeeded after lock contention. The
+temporary database probes and test Edge Function were removed, and the
+original inventory was verified. The actual hosted walk-in RPCs,
+automatic cleanup, and alert delivery remain pending. The proposed limits,
+execution order, and evidence matrix are in the [private staging trial
+plan](GYMFORCE-PRIVATE-STAGING-WALKIN-TRIAL.md).
 
 ### Coordinated production review
 

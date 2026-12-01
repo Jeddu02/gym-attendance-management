@@ -519,14 +519,14 @@ revisions. Review and CI are tracked in [draft PR #6](https://github.com/Jeddu02
 | --- | --- | --- | --- | --- | --- |
 | A | Reconcile repository, Edge and database | Verified | Staging PostgreSQL 17.12, 37 recorded core stages, 21 Edge routes. Member check-in v29. Legacy walk-in request v25, Owner walk-ins v24. No hosted recovery/inlet RPCs. | Public staging showed the walk-in recovery hold. | Preserve the verified baseline and compare the deployment IDs at release time. |
 | B | Phase 6.1 and 6.1B installation authority | Verified | Both rendered add-ons installed on disposable PostgreSQL 17.12 as non-superuser `postgres`, with synthetic provider ADMIN-only edges matching the staging metadata. Both native SQL suites passed. | Hosted application of this candidate is gated. | Verify the exact hosted baseline, approve the installation authority and qualify the runtime before applying. |
-| B | Hosted public recovery Edge and ingress | Blocked | Current handler remains loopback-only. The staging Data API `authenticator` role lists `statement_timeout=8s` and `lock_timeout=8s`. Admission requires at most 1s/100ms and execution at most 5s/500ms. | No verified request-scoped deadlines for both settings, approved hosted ingress thresholds, persisted HTTP fault evidence or working maintenance/alerts. | Qualify a scoped transport with PostgreSQL 17 that applies deadlines before the statement. Prove pool reuse, cancellation/commit behavior, monitoring and Turnstile on that transport. |
+| B | Hosted public recovery Edge and ingress | Blocked | Current handler remains loopback-only. The staging Data API `authenticator` role lists `statement_timeout=8s` and `lock_timeout=8s`. Admission requires at most 1s/100ms and execution at most 5s/500ms. | Request-scoped deadlines and a dropped acknowledgement passed on isolated PostgREST 16.6. Managed staging gateway behavior, policy thresholds and maintenance/alerts still require qualification. | Review a staging-only scope for the gateway hoisting setting. Prove provider pool reuse, cancellation/commit behavior, monitoring and Turnstile. |
 | C | Public walk-in UX and reconciliation | Blocked | Synthetic Chromium confirms a shared operation across tabs, uncertainty blocks resubmission, and malformed responses cannot become pending payment references. Native recovery and ingress suites pass. The three-method SQL fixture reconciles confirmed cash, GCash and bank transfer with attendance and income. | Hosted recovery must pass before the public form is enabled. | Test hosted synthetic cash, GCash and bank transfer, recovered requests and Owner-confirmed payment/attendance/report totals. |
 | D | Duplicate check-in and Owner PIN status | Verified | `baf3d93` adds a success-only duplicate flag, generic denial and temporary failure feedback, and Owner-only PIN status/actions. `d8279a8` preserves historical fixtures and adds a focused PostgreSQL test. Chromium verifies fresh and duplicate UI feedback. | Hosted staging acceptance pending. | Apply the separately reviewed SQL, deploy the matching member Edge bundle and PWA, and smoke test using synthetic data. |
 | E | Application, SQL and integration tests | Testing | 59 Node tests, 10 recovery/ingress handler tests, lint, TypeScript, production PWA build and source boundary checks passed. Production Chromium with synthetic APIs passed. Native PG17 replayed all 37 core stages and the new SQL. The 109 Deno tests and all 22 Edge type checks passed. The focused member feedback, PIN, provisional claims, receipts, cash, reporting and three-method walk-in SQL tests passed. | The old native historical membership fixture fails on its direct payment-allocation insert. Full hosted Auth/Edge/Data API/Android acceptance remains open. | Resolve the old historical fixture's allocation failure and finish hosted and device checks. |
 | F | Staging release | Blocked | Cloudflare Pages live staging is `585e518` on `review/turnstile-entrance`, deployment `a6dba2d8-8f4e-42eb-af10-0b5a135ba2b2`. Pages skipped the review-branch previews. | Hosted recovery and full integration gates are open. | Perform staged rollout only from a pinned, fully qualified candidate. |
 | G | Production release | Blocked | Production PostgreSQL 17.11, 20 recorded core migrations, seven Edge functions. All nine coordinated-package checks passed via read-only catalog validation. Seven production Edge version/hash/JWT tuples still match its rollback inventory. | No qualified staging release, fresh backup/restore, confirmed maintenance isolation or final written execution authorization. | Reconcile the coordinated package to the final staging commit and review the complete release before requesting approval. |
 
-The code candidate `d8279a8` passed [offline validation](https://github.com/Jeddu02/gym-attendance-management/actions/runs/46582970845) and [isolated migration rehearsal](https://github.com/Jeddu02/gym-attendance-management/actions/runs/46582970787). The subsequent progress-only commit also passed both workflows. The earlier rehearsal detected that a new assertion changed a generated review fixture. The candidate now uses a separate test file, and the generator reproduces the approved fixture and its pinned hash.
+The code candidate `d8279a8` passed [offline validation](https://github.com/Jeddu02/gym-attendance-management/actions/runs/46582970845) and [isolated migration rehearsal](https://github.com/Jeddu02/gym-attendance-management/actions/runs/46582970787). The subsequent walk-in payment test commit `6b409e5` also passed [offline validation](https://github.com/Jeddu02/gym-attendance-management/actions/runs/46584029193) and the [isolated migration rehearsal](https://github.com/Jeddu02/gym-attendance-management/actions/runs/46584029196). The earlier rehearsal detected that a new assertion changed a generated review fixture. The candidate now uses a separate test file, and the generator reproduces the approved fixture and its pinned hash.
 
 The present release is Owner-only. Manager and front-desk access, freeze and
 cancellation are outside the repository's current release rules. Native
@@ -555,6 +555,38 @@ ambiguous transaction, and verify ownership, RLS, effective ACLs and runtime
 transport before Edge and frontend activation. After gate qualification,
 validate all supported payment methods and refresh, before/after-commit loss,
 retry, reporting and Owner reconciliation.
+
+### Persisted HTTP runtime qualification
+
+On disposable PostgreSQL 17.12 with PostgREST 16.6, a test login configured
+with the staging role's 8-second defaults failed closed. The isolated gateway
+then hoisted only the explicitly configured function settings, using a
+`db-hoisted-tx-settings` list that included both `statement_timeout` and
+`lock_timeout`. The actual admission RPC under a held row lock failed with
+`55P03` in 108 ms, and an independent deadline fixture returned `57014`
+in 154 ms. A subsequent admission through the same pool passed, while a
+synthetic anonymous JWT was denied.
+
+The real loopback Deno handler sent RPCs through this local PostgREST
+instance. The fault proxy received a successful execute response from
+PostgREST after transaction commit and discarded it before the Edge handler
+received it. Edge returned 503. Lookup and create replay with the same
+capability returned the identical GCash request. The disposable database
+contained one pending request with zero payment allocations and zero
+attendance rows for it. This test does not exercise managed staging,
+Turnstile, commit loss before a durable result, multiple hosted Edge
+isolates, or automated monitoring.
+
+The [PostgREST configuration reference](https://docs.postgrest.org/en/stable/references/configuration.html#db-hoisted-tx-settings)
+documents the gateway allowlist for request-level function settings.
+Before adopting this path on managed staging, review whether the provider
+allows preserving the existing hoisted settings while adding
+`lock_timeout`. Limit the new function settings to the five ingress RPCs.
+Keep live role defaults, schema exposure and grants within their approved
+boundaries. Qualify the hosted settings and all fault cases while public
+walk-in stays disabled. The Owner must approve the staging configuration
+scope, hosted ingress thresholds, and the alert destination and retention
+before public recovery is eligible for release.
 
 ### Coordinated production review
 

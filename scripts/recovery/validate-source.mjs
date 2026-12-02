@@ -4,17 +4,40 @@ import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { verifySourceManifest } from './compare-catalog.mjs';
-import { verifyReviewedSource } from './source-bytes.mjs';
+import { readCanonicalSource, verifyReviewedBytes, verifyReviewedSource } from './source-bytes.mjs';
 const require = createRequire(import.meta.url);
 try {
   const root = new URL('../../', import.meta.url);
   const manifest = JSON.parse(readFileSync(new URL('supabase/recovery/source-manifest.json', root), 'utf8'));
+  const policy = JSON.parse(readFileSync(new URL('./source-byte-policy.json', import.meta.url), 'utf8'));
+  const stagingReview = JSON.parse(readFileSync(new URL('supabase/recovery/staging-usability/source-manifest.json', root), 'utf8'));
+  const replacedRuntime = [
+    'supabase/functions/_shared/member-checkin.ts',
+    'supabase/functions/_shared/pin-recovery.ts',
+    'supabase/functions/member-checkin/index.ts',
+    'supabase/functions/public-walkin-request/index.ts',
+  ];
+  const expectedStagingFiles = [...replacedRuntime, 'supabase/functions/_shared/turnstile.ts',
+    'supabase/recovery/staging-usability/001-member-feedback.sql', 'scripts/recovery/render-walkin-install-review.mjs'].sort();
+  if (JSON.stringify(stagingReview.files.map(row => row.file).sort()) !== JSON.stringify(expectedStagingFiles)) {
+    throw new Error('Unexpected staging review inventory');
+  }
+  for (const row of stagingReview.files) {
+    if (createHash('sha256').update(readCanonicalSource(row.file)).digest('hex') !== row.sha256) {
+      throw new Error('Staging review source drift');
+    }
+  }
   let gitBlobChecks = verifySourceManifest(manifest.migrations).gitBlobChecks;
   for (const [key, count] of [['edgeEntrypoints', 21], ['sharedRuntime', 17]]) {
     const rows = manifest[key];
     if (!Array.isArray(rows) || rows.length !== count || new Set(rows.map(x => x.file)).size !== count) throw new Error('Incomplete runtime manifest');
     for (const row of rows) {
       if (!/^supabase\/functions\/(?:[a-z-]+\/index|_shared\/[a-z-]+)\.ts$/.test(row.file)) throw new Error('Invalid runtime path');
+      if (replacedRuntime.includes(row.file)) {
+        const original = execFileSync('git', ['show', `${policy.reviewedCommit}:${row.file}`], { cwd: root });
+        verifyReviewedBytes(original, row.sha256, policy.legacyCRLF[row.file], original);
+        continue;
+      }
       if (verifyReviewedSource(row.file, row.sha256).gitBlobChecked) gitBlobChecks++;
     }
   }
@@ -46,8 +69,12 @@ try {
     }
     parser.parseSync(readFileSync(new URL('supabase/recovery/phase61/001-public-walkin-recovery.sql',root),'utf8'));
     parser.parseSync(readFileSync(new URL('supabase/recovery/phase61b/002-public-ingress.sql',root),'utf8'));
+    parser.parseSync(readFileSync(new URL('supabase/recovery/staging-usability/001-member-feedback.sql', root), 'utf8'));
+    for (const phase of ['phase61', 'phase61b']) {
+      parser.parseSync(execFileSync(process.execPath, ['scripts/recovery/render-walkin-install-review.mjs', phase], { cwd: root }).toString());
+    }
     console.log(`PASS PG${major} grammar: 37 migration files, ${statements} top-level statements, two proposals. Bodies require runtime tests.`);
   }
   console.log('PASS: separate Phase 6.1 LF-canonical additive fingerprints and PG17/18 grammar; original manifests unchanged.');
-  console.log(`PASS reviewed SHA-256: 37 migrations, 21 entrypoints, 17 shared runtime modules; ${gitBlobChecks}/75 HEAD blobs checked; ${75-gitBlobChecks}/75 pinned source-archive checks. Explicit legacy-byte layouts; not hosted/history verification.`);
+  console.log(`PASS reviewed SHA-256: 37 migrations, 21 entrypoints, 17 shared runtime modules; ${gitBlobChecks}/75 current HEAD blobs checked. Historical runtime and staged successors validated against their own pinned hashes.`);
 } catch { console.error('HOLD: local source/hash/grammar validation failed; no SQL executed.'); process.exitCode = 2; }

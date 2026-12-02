@@ -39,7 +39,8 @@ Deno.serve(withBrowserCors(origin, async (request: Request) => {
     }
   };
   try {
-    const admission = await call("public_walkin_admit", {}, 1000);
+    // The database still enforces a 1s statement limit. Leave time for the gateway round trip.
+    const admission = await call("public_walkin_admit", {}, 2500);
     if (admission.error) { await observe("unavailable"); return respond(503, { error: "REQUEST_UNAVAILABLE" }); }
     if (admission.data?.status === "denied") return throttled();
     if (admission.data?.status !== "allowed" || typeof admission.data.ticket !== "string"

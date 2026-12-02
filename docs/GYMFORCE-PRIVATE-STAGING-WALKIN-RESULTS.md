@@ -102,3 +102,24 @@ produced one internal unavailable alert in a temporary staging table. The
 transaction rolled back. Scheduled delivery and independent delivery-failure
 detection still need verification. The temporary walk-in endpoint was
 disabled after each Android run, and public walk-in stayed closed.
+
+## Monitoring candidate
+
+The separate `supabase/recovery/phase61b/003-walkin-monitoring.sql` candidate
+adds private maintenance, an aggregate alert table, and a read-only heartbeat.
+It does not install an extension or schedule a job. The disposable PostgreSQL
+17 rehearsal verified role restrictions, one alert per minute and category,
+48-hour expiry, and detection and recovery of a stale or missing heartbeat
+from a separate connection. Simulated scheduled runs preserved walk-in,
+payment, and attendance counts.
+
+For the hosted staging rehearsal, an authorized database administrator can
+apply the candidate and schedule `SELECT private.run_walkin_maintenance()`
+once per minute using Supabase Cron. Independently poll
+`SELECT * FROM private.observe_walkin_maintenance()` from a separate
+monitor, and flag both a stale heartbeat and an unreachable database.
+Verify the job has succeeded, pause it for three minutes, verify the stale
+signal, then resume it and verify the healthy signal. Use the internal alert
+table for threshold checks. Remove the specific staging job at the end of
+the trial. An external delivery destination and delivery-failure checks are
+separate rollout requirements.

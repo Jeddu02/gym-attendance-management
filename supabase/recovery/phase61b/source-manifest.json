@@ -4,7 +4,7 @@
   "files": [
     {
       "file": "supabase/functions/public-walkin-recovery/index.ts",
-      "sha256": "63bbca8a9a9b68a4f719e62f57bc0dcdd88163557cfaf499c004418ae1c363be"
+      "sha256": "06e832e2830045b36322508abef0fd36db48a652242c1d2de537a37c66778a2d"
     },
     {
       "file": "supabase/functions/_shared/walkin-ingress.ts",

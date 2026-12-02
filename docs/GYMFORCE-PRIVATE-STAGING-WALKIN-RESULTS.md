@@ -27,11 +27,10 @@ roles have no access to the `api` schema, and the service role has no execute
 grant on legacy unkeyed walk-in creation.
 
 The private endpoint verified access and exact origin with its staging test
-credential. The integrated browser Turnstile path and physical Android
-acceptance remain open. The trial used injected metrics for the alert
-thresholds. Durable monitoring, an Owner-approved delivery destination, and
-external notification failure handling remain open for a public rollout.
-Production was untouched.
+credential. The hosted browser and physical Android results are recorded below.
+Durable monitoring, an Owner-approved delivery destination, and external
+notification failure handling remain open for a public rollout. Production was
+untouched.
 
 ## Cleanup and remaining gates
 
@@ -81,3 +80,25 @@ the verified source into a staging-only deployment payload with JWT
 verification enabled. Use a fresh short-lived tester code and remove the
 temporary endpoint after the hosted test. No trial secrets belong in the
 browser build, Git, URLs, or logs.
+
+## Hosted browser and Android acceptance
+
+On December 2, 2026 (Asia/Manila), live Turnstile passed on desktop and
+physical Android. Android recovered the original reference after reloading
+the page. The initial admission failure returned 503. The same-operation
+retry returned 201 and the lookup returned 200. Staging recorded one request,
+one operation binding, and zero payment allocations or attendance records.
+
+The release candidate allows 2.5 seconds for the Edge-to-gateway admission
+call. Staging retained the one-second database statement limit, 100 ms lock
+limit, and ten-second overall request deadline. The private Android retest
+recorded a single 201 on the first submission, with zero payments or attendance.
+The local regression verifies that a delayed admission response preserves its
+decision and that a stalled call fails closed without retrying or executing the
+operation. Repeat the hosted check after idle intervals before public release.
+
+The alert rules evaluated the original browser failure metric twice and
+produced one internal unavailable alert in a temporary staging table. The
+transaction rolled back. Scheduled delivery and independent delivery-failure
+detection still need verification. The temporary walk-in endpoint was
+disabled after each Android run, and public walk-in stayed closed.

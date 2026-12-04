@@ -1,5 +1,6 @@
 import { lazy, StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
+import { OwnerSetupPage } from './components/OwnerSetupPage';
 import { PinSetupPage } from './components/PinSetupPage';
 import { EntrancePage } from './components/EntrancePage';
 import './style.css';
@@ -15,7 +16,9 @@ const localTrial = import.meta.env.DEV && window.location.hostname === '127.0.0.
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {path === '/pin-setup' ? (
+    {path === '/owner-setup' ? (
+      <OwnerSetupPage />
+    ) : path === '/pin-setup' ? (
       <PinSetupPage purpose="enrollment" />
     ) : path === '/pin-reset' ? (
       <PinSetupPage purpose="reset" />

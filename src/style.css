@@ -190,6 +190,15 @@ select {
   line-height: 1.65;
 }
 
+.login-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: var(--space-2);
+  color: var(--color-purple-soft);
+  text-underline-offset: 0.2em;
+}
+
 .login-panel form {
   display: grid;
   gap: var(--space-4);

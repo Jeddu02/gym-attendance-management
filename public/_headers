@@ -10,3 +10,6 @@
 
 /pin-reset*
   Cache-Control: no-store
+
+/owner-setup*
+  Cache-Control: no-store

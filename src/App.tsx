@@ -448,6 +448,8 @@ export function App() {
             </p>
           )}
 
+          <a className="login-link" href="/owner-setup">Create Owner account</a>
+
           <p className="security-note">
             Authorized management access only. Member and walk-in check-in
             will use a separate QR flow.

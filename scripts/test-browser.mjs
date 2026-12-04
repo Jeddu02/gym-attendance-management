@@ -39,6 +39,10 @@ const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', ...(pro
 let browser; let socket; let sequence = 0;
 const pending = new Map(); const errors = []; const observed = []; let externalAttempts = 0;
 let paymentFailure = true; let walkinFailure = true; let publicUnavailable = true;
+const ownerInvitation = 'd'.repeat(64);
+const replacementInvitation = 'e'.repeat(64);
+let invitationCalls = 0;
+let passwordUpdateCalls = 0;
 let ownerStatusCalls = 0; let ownerStatusGate; let ownerStatusDenied = false;
 let publicResponsePatch = null; let publicCalls = 0; let resetCalls = 0;
 const claimAttempts = [];
@@ -119,11 +123,24 @@ try {
     if (url.origin !== origin) { externalAttempts++; await send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }); return; }
     const respond = async (status, body) => send('Fetch.fulfillRequest', { requestId, responseCode: status, responseHeaders: [{ name: 'Content-Type', value: 'application/json' }, { name: 'Cache-Control', value: 'no-store' }], body: Buffer.from(JSON.stringify(body)).toString('base64') });
     if (url.pathname.startsWith('/functions/v1/') && unavailableRoutes.has(url.pathname.split('/').at(-1))) { await respond(503, { error: 'SERVICE_UNAVAILABLE' }); return; }
-    if (url.pathname === '/auth/v1/token') {
+    if (url.pathname === '/auth/v1/token' || url.pathname === '/auth/v1/verify') {
+      if (url.pathname === '/auth/v1/verify') {
+        invitationCalls++;
+        const input = JSON.parse(request.postData);
+        assert.deepEqual(input, {
+          token_hash: invitationCalls === 1 ? ownerInvitation : replacementInvitation,
+          type: 'invite', gotrue_meta_security: {},
+        });
+      }
       const user = { id: '91000000-0000-4000-8000-000000000002', aud: 'authenticated', role: 'authenticated', email: 'owner@example.test', app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() };
       const payload = { sub: user.id, aud: 'authenticated', role: 'authenticated', exp: Math.floor(Date.now()/1000)+3600, iat: Math.floor(Date.now()/1000) };
       const access_token = [ { alg: 'HS256', typ: 'JWT' }, payload ].map((part) => Buffer.from(JSON.stringify(part)).toString('base64url')).join('.') + '.c3ludGhldGlj';
       await respond(200, { access_token, token_type: 'bearer', refresh_token: 'synthetic-refresh-only', expires_in: 3600, user });
+    } else if (url.pathname === '/auth/v1/user' && request.method === 'PUT') {
+      const { password } = JSON.parse(request.postData);
+      assert.equal(password, 'synthetic-owner-password');
+      passwordUpdateCalls++;
+      await respond(200, { id: '91000000-0000-4000-8000-000000000002', email: 'owner@example.test' });
     } else if (url.pathname === '/auth/v1/logout') await respond(200, {});
     else if (url.pathname === '/functions/v1/owner-status') {
       ownerStatusCalls++;
@@ -416,6 +433,56 @@ try {
   await until(() => evaluate('location.hash === "" && document.querySelectorAll("input[type=password]").length === 2 && !document.body.innerText.includes("Your PIN request is complete")'), 'New private link clears prior completion state');
   await navigate('/');
   await until(() => textIncludes('Sign in'), 'signed-out Owner screen');
+  assert.equal(await evaluate(`document.querySelector('a[href="/owner-setup"]').textContent`), 'Create Owner account');
+  await evaluate(`document.querySelector('a[href="/owner-setup"]').click()`);
+  await until(() => textIncludes('Owner setup requires a private invitation'), 'Owner setup explanation');
+  assert.equal(await evaluate('document.querySelector("input[type=password]")'), null);
+  assert.equal(invitationCalls, 0, 'Viewing the setup page must not call Auth');
+
+  await navigate('/owner-setup?invite=' + ownerInvitation);
+  await until(() => evaluate('location.search.length > 0 && (document.body?.innerText.includes("Owner setup requires a private invitation") ?? false)'), 'query token is ignored');
+  assert.equal(await textIncludes('Accept invitation'), false);
+
+  ownerStatusDenied = true;
+  await navigate('/owner-setup#invite=' + ownerInvitation);
+  await until(() => textIncludes('Accept invitation'), 'invitation action is available');
+  assert.equal(await evaluate('location.hash'), '', 'Invitation fragment is removed before use');
+  assert.equal(invitationCalls, 0, 'An explicit action is required to accept an invitation');
+  await evaluate('document.querySelector(".login-panel button").click()');
+  await until(() => textIncludes('This invitation could not be verified'), 'non-Owner setup denied');
+  assert.equal(await evaluate('document.querySelector("input[type=password]")'), null);
+  assert.equal(passwordUpdateCalls, 0);
+
+  ownerStatusDenied = false;
+  await navigate('/owner-setup#invite=' + replacementInvitation);
+  await until(() => textIncludes('Accept invitation'), 'authorized invitation is displayed');
+  await evaluate('document.querySelector(".login-panel button").click()');
+  await until(() => textIncludes('Confirm password'), 'authorized invitation opens the setup form');
+  assert.equal(await evaluate('Object.keys(localStorage).some(key => /auth-token|owner-invitation/.test(key))'), false);
+  await evaluate(`(() => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    for (const [id, value] of [['owner-setup-password', 'synthetic-owner-password'], ['owner-setup-confirmation', 'synthetic-wrong-password']]) {
+      const field = document.getElementById(id);
+      set.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  })()`);
+  await evaluate('document.querySelector("form").requestSubmit()');
+  await until(() => textIncludes('Use the same password in both fields'), 'password mismatch is rejected');
+  assert.equal(passwordUpdateCalls, 0);
+  await evaluate(`(() => {
+    const field = document.getElementById('owner-setup-confirmation');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'synthetic-owner-password');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await evaluate('document.querySelector("form").requestSubmit()');
+  await until(() => textIncludes('Password set. Sign in'), 'Owner invitation setup completes');
+  assert.equal(invitationCalls, 2);
+  assert.equal(passwordUpdateCalls, 1);
+  await evaluate(`document.querySelector('.login-panel a[href="/"]').click()`);
+  await until(() => textIncludes('Sign in'), 'Owner setup returns to normal sign-in');
+  assert.equal(await evaluate('document.querySelector(".dashboard")'), null);
+  console.log('PASS: invitation-only Owner setup checks authorization and never persists an invitation session.');
   if (!production) {
     const result = await evaluate(`(async () => {
       const { OfflineClaimQueue } = await import('/src/lib/offline-claim.ts');

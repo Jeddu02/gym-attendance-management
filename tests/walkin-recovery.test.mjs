@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { capabilityDigest, parseRecoveryInput } from '../supabase/functions/_shared/walkin-recovery.ts';
 import { checkBrowserSource, checkReviewedRecoveryStorage } from '../scripts/check-source-security.mjs';
 const origin='https://gym.example.test', capability='A'.repeat(43);
@@ -104,4 +105,88 @@ test('B1 source exception is hash-scoped and does not permit arbitrary persisten
   assert.deepEqual(checkReviewedRecoveryStorage(text,expected),[]);
   assert.deepEqual(checkReviewedRecoveryStorage(text.replaceAll('\n','\r\n'),expected),[]);
   assert.ok(checkReviewedRecoveryStorage(text+'\nlocalStorage.setItem("member",input)',expected).includes('browser-recovery-storage-fingerprint'));
+});
+
+test('private trial bundle requires the staging origin, tester proof and walk-in challenge before admission', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const privateOrigin = 'https://private-walkin-trial.gymforce-staging.pages.dev';
+  const backend = 'https://yucmfsjvjskefrxfhtbd.supabase.co';
+  const proof = 'a'.repeat(64);
+  const digest = createHash('sha256').update(proof).digest('hex');
+  const oldDeno = globalThis.Deno, oldFetch = globalThis.fetch;
+  const seen = [];
+  let result;
+  let admissionDelay = 0;
+  let url = backend;
+  const render = (expiry) => JSON.parse(execFileSync(process.execPath, [
+    'scripts/recovery/render-private-walkin-trial.mjs', 'private-walkin-trial-0123456789', digest, expiry,
+  ], { encoding: 'utf8' }));
+  const load = async (expiry) => {
+    const bundle = render(expiry);
+    assert.equal(bundle.verify_jwt, true);
+    const code = stripTypeScriptTypes(bundle.files[0].content)
+      .replace(/from\s+(["'])([^"']+)\1/g, (_match, _quote, specifier) => {
+        const target = specifier.startsWith('npm:') ? import.meta.resolve('@supabase/supabase-js')
+          : new URL('../supabase/functions/' + specifier.slice(3), import.meta.url).href;
+        return 'from ' + JSON.stringify(target);
+      });
+    let handler;
+    globalThis.Deno = { env: { get: (key) => ({ SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: 'synthetic', TURNSTILE_SECRET_KEY: 'synthetic' })[key] },
+      serve: (callback) => { handler = callback; } };
+    await import('data:text/javascript;base64,' + Buffer.from(code + '\n//' + generation++).toString('base64'));
+    return handler;
+  };
+  globalThis.fetch = async (input, init) => {
+    const target = new URL(typeof input === 'string' ? input : input.url ?? input.href);
+    if (target.hostname === 'challenges.cloudflare.com') {
+      seen.push('turnstile');
+      assert.equal(new URLSearchParams(init.body).get('response'), 'test-challenge');
+      return Response.json(result);
+    }
+    assert.equal(target.origin, backend);
+    if (target.pathname.endsWith('/public_walkin_observe')) {
+      seen.push('observe');
+      return new Response(null, { status: 204 });
+    }
+    assert.ok(target.pathname.endsWith('/public_walkin_admit'));
+    seen.push('admit');
+    if (admissionDelay) await delay(admissionDelay, undefined, { signal: init.signal });
+    return Response.json({ status: 'denied' });
+  };
+  const send = (headers = {}, method = 'POST') => new Request(privateOrigin, {
+    method, headers: { Origin: privateOrigin, 'Content-Type': 'application/json',
+      'x-gymforce-trial-proof': proof, 'x-gymforce-turnstile': 'test-challenge', ...headers },
+    ...(method === 'POST' ? { body: JSON.stringify({ action: 'lookup', capability }) } : {}),
+  });
+  try {
+    const run = await load(Date.now() + 60_000);
+    const preflight = await run(send({}, 'OPTIONS'));
+    assert.equal(preflight.status, 204);
+    assert.match(preflight.headers.get('Access-Control-Allow-Headers'), /x-gymforce-turnstile/);
+    assert.equal((await run(send({ Origin: 'https://gymforce-staging.pages.dev' }))).status, 403);
+    assert.equal((await run(send({ 'x-gymforce-trial-proof': 'b'.repeat(64) }))).status, 404);
+    assert.equal((await run(send({ 'x-gymforce-turnstile': '' }))).status, 403);
+    assert.deepEqual(seen, []);
+
+    for (const [hostname, action] of [[new URL(privateOrigin).hostname, 'member_checkin'],
+      ['gymforce-staging.pages.dev', 'walkin_request']]) {
+      result = { success: true, hostname, action };
+      assert.equal((await run(send())).status, 403);
+    }
+    assert.deepEqual(seen, ['turnstile', 'turnstile']);
+    result = { success: true, hostname: new URL(privateOrigin).hostname, action: 'walkin_request' };
+    assert.equal((await run(send())).status, 429);
+    assert.deepEqual(seen, ['turnstile', 'turnstile', 'turnstile', 'admit']);
+    url = 'https://unrelated.example.test';
+    assert.equal((await (await load(Date.now() + 60_000))(send())).status, 404);
+    assert.equal(seen.length, 4);
+    seen.length = 0;
+    admissionDelay = 1250;
+    assert.equal((await run(send())).status, 429, 'A delayed gateway response preserves the admission decision');
+    assert.deepEqual(seen, ['turnstile', 'admit']);
+    seen.length = 0;
+    admissionDelay = 3000;
+    assert.equal((await run(send())).status, 503, 'A stalled admission still fails closed');
+    assert.deepEqual(seen, ['turnstile', 'admit', 'observe'], 'No automatic admission retry or business dispatch');
+  } finally { globalThis.Deno = oldDeno; globalThis.fetch = oldFetch; }
 });

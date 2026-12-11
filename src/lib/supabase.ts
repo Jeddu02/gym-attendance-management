@@ -27,8 +27,21 @@ function isPrivilegedKey(key: string): boolean {
  * lazy lets the foundation landing page render before local credentials exist.
  */
 export function getSupabaseClient(): SupabaseClient {
-  if (client) return client;
+  return client ??= createClient(...browserConfiguration());
+}
 
+export function createOwnerInvitationClient(): SupabaseClient {
+  return createClient(...browserConfiguration(), {
+    auth: {
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+      persistSession: false,
+      storageKey: 'gymforce-owner-invitation',
+    },
+  });
+}
+
+function browserConfiguration(): [url: string, publishableKey: string] {
   const url = import.meta.env.VITE_SUPABASE_URL?.trim();
   const publishableKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim();
 
@@ -81,6 +94,5 @@ export function getSupabaseClient(): SupabaseClient {
     );
   }
 
-  client = createClient(url, publishableKey);
-  return client;
+  return [url, publishableKey];
 }

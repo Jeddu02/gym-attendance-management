@@ -1,5 +1,8 @@
 ﻿import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { getSupabaseClient } from '../lib/supabase';
+import { stagingRotatingEntrance } from '../lib/staging-entrance';
+import { StagingRegistrationDesk } from './StagingRegistrationDesk';
+import { StagingPhoneHandoff } from './StagingPhoneHandoff';
 
 type Member = {
   id: string;
@@ -7,6 +10,7 @@ type Member = {
   fullName: string;
   status: 'pending' | 'active' | 'suspended';
   createdAt: string;
+  pinEnrolled?: boolean;
 };
 
 type MemberStatus = 'all' | 'pending' | 'active' | 'suspended';
@@ -170,6 +174,7 @@ export function MembersPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [approvalMember, setApprovalMember] = useState<Member | null>(null);
   const [approvalReason, setApprovalReason] = useState('');
+  const [phoneHandoff, setPhoneHandoff] = useState<Member | null>(null);
   const [pinHandoff, setPinHandoff] = useState<{ member: Member; purpose: 'enrollment' | 'reset' } | null>(null);
   const approvalReasonInput = useRef<HTMLTextAreaElement>(null);
   const approvalInFlight = useRef(false);
@@ -365,7 +370,9 @@ export function MembersPage() {
                 <tr key={member.id}>
                   <td><strong>{member.fullName}</strong></td>
                   <td className="member-code">{member.memberCode}</td>
-                  <td><span className={`member-status member-status-${member.status}`}>{statusLabels[member.status]}</span></td>
+                  <td><span className={`member-status member-status-${member.status}`}>{statusLabels[member.status]}</span>
+                    {!stagingRotatingEntrance && typeof member.pinEnrolled === 'boolean' && <div>{member.pinEnrolled ? 'PIN enrolled' : 'PIN setup required'}</div>}
+                  </td>
                   <td>{new Date(member.createdAt).toLocaleDateString('en-PH', {
                     year: 'numeric', month: 'short', day: 'numeric', timeZone: 'Asia/Manila',
                   })}</td>
@@ -377,8 +384,10 @@ export function MembersPage() {
                       setApprovalMember(member);
                     }} aria-label={`Approve registration for ${member.fullName}, ${member.memberCode}`}>Approve registration</button>
                   )}{member.status === 'active' && <div className="payment-row-actions">
-                    <button type="button" className="secondary-button" disabled={submitting} onClick={() => setPinHandoff({ member, purpose: 'enrollment' })}>PIN setup link</button>
-                    <button type="button" className="secondary-button" disabled={submitting} onClick={() => setPinHandoff({ member, purpose: 'reset' })}>PIN reset link</button>
+                    {stagingRotatingEntrance && <button type="button" className="secondary-button" disabled={submitting}
+                      onClick={() => setPhoneHandoff(member)}>Link or replace phone</button>}
+                    {!stagingRotatingEntrance && member.pinEnrolled !== true && <button type="button" className="secondary-button" disabled={submitting} onClick={() => setPinHandoff({ member, purpose: 'enrollment' })}>PIN setup link</button>}
+                    {!stagingRotatingEntrance && member.pinEnrolled !== false && <button type="button" className="secondary-button" disabled={submitting} onClick={() => setPinHandoff({ member, purpose: 'reset' })}>PIN reset link</button>}
                   </div>}</td>
                 </tr>
               ))}
@@ -387,6 +396,7 @@ export function MembersPage() {
         </div>
       </div>
 
+      {stagingRotatingEntrance && <StagingRegistrationDesk onAccepted={() => setRefresh((current) => current + 1)} />}
       <div className="purchase-history-pagination">
         <button type="button" className="secondary-button" onClick={() => { ++request.current; setLoading(true); setPage((current) => current - 1); }} disabled={loading || page === 0}>Previous</button>
         <span>Page {page + 1}</span>
@@ -397,7 +407,11 @@ export function MembersPage() {
         New registrations are saved as <strong>Pending</strong>. No payment or membership is created by registration.
       </p>
 
-      {pinHandoff && <PinHandoffDialog member={pinHandoff.member} purpose={pinHandoff.purpose} onClose={() => setPinHandoff(null)} />}
+      {phoneHandoff && <StagingPhoneHandoff memberId={phoneHandoff.id} name={phoneHandoff.fullName} onClose={() => setPhoneHandoff(null)} />}
+      {pinHandoff && <PinHandoffDialog member={pinHandoff.member} purpose={pinHandoff.purpose} onClose={() => {
+        setPinHandoff(null);
+        setRefresh((current) => current + 1);
+      }} />}
 
       {approvalMember && (
         <div className="member-modal-backdrop" role="presentation" onMouseDown={(event) => {

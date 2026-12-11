@@ -67,8 +67,13 @@ export function parseCheckinCandidate(value: unknown): CheckinCandidate | null {
 }
 
 /** All public outcomes are constructed locally; never forward RPC objects. */
-export function publicMemberCheckinOutcome(accepted: boolean): { success: boolean; message: string } {
-  return accepted ? { success: true, message: "CHECKIN_ACCEPTED" } : { success: false, message: "CHECKIN_UNAVAILABLE" };
+export function publicMemberCheckinOutcome(accepted: boolean, alreadyRecorded = false) {
+  if (!accepted) return { success: false, message: "CHECKIN_UNAVAILABLE" };
+  return {
+    success: true,
+    message: "CHECKIN_ACCEPTED",
+    ...(alreadyRecorded ? { alreadyRecorded: true } : {}),
+  };
 }
 
 type CheckinDependencies = {
@@ -77,7 +82,7 @@ type CheckinDependencies = {
   verify: (pin: string, verifier: string) => Promise<boolean>;
   commit: (memberId: string, credentialVersion: number) => Promise<unknown>;
 };
-type CheckinResult = { status: 200 | 400 | 429 | 503; accepted: boolean; retryAfterSeconds?: number };
+type CheckinResult = { status: 200 | 400 | 429 | 503; accepted: boolean; alreadyRecorded?: boolean; retryAfterSeconds?: number };
 
 /** Injectable order/denial contract; callbacks must throw on infrastructure errors. */
 export async function runMemberCheckin(input: MemberCheckinInput, dummyHash: string, dependencies: CheckinDependencies): Promise<CheckinResult> {
@@ -97,6 +102,9 @@ export async function runMemberCheckin(input: MemberCheckinInput, dummyHash: str
     if (!candidate || !matches) return { status: 400, accepted: false };
     const committed = await dependencies.commit(candidate.memberId, candidate.credentialVersion);
     if (typeof committed !== "object" || committed === null || !("accepted" in committed) || typeof committed.accepted !== "boolean") return { status: 503, accepted: false };
-    return committed.accepted ? { status: 200, accepted: true } : { status: 400, accepted: false };
+    if (!committed.accepted) return { status: 400, accepted: false };
+    return "alreadyRecorded" in committed && committed.alreadyRecorded === true
+      ? { status: 200, accepted: true, alreadyRecorded: true }
+      : { status: 200, accepted: true };
   } catch { return { status: 503, accepted: false }; }
 }

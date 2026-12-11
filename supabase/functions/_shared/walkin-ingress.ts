@@ -6,11 +6,11 @@ function cancelUnread(request: Request): void {
 }
 
 /** Recovery-only body boundary. PIN routes retain their independent contract. */
-export async function readIngressBody(request: Request, signal: AbortSignal): Promise<unknown> {
+export async function readIngressBody(request: Request, signal: AbortSignal, maxBytes = 2048): Promise<unknown> {
   if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json'
     || request.headers.has('content-encoding')) { cancelUnread(request); throw new Error('INVALID_REQUEST'); }
   const length = request.headers.get('content-length');
-  if (length !== null && (!/^\d+$/.test(length) || !Number.isSafeInteger(Number(length)) || Number(length) > 2048))
+  if (length !== null && (!/^\d+$/.test(length) || !Number.isSafeInteger(Number(length)) || Number(length) > maxBytes))
     { cancelUnread(request); throw new Error('INVALID_REQUEST'); }
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try { reader = request.body?.getReader(); } catch { cancelUnread(request); throw new Error('INVALID_REQUEST'); }
@@ -29,7 +29,7 @@ export async function readIngressBody(request: Request, signal: AbortSignal): Pr
       const { value, done } = await Promise.race([reader.read(), aborted]);
       if (done) break;
       size += value.byteLength;
-      if (size > 2048) { void reader.cancel().catch(() => {}); throw new Error('INVALID_REQUEST'); }
+      if (size > maxBytes) { void reader.cancel().catch(() => {}); throw new Error('INVALID_REQUEST'); }
       chunks.push(value);
     }
     const bytes = new Uint8Array(size); let offset = 0;

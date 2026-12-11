@@ -11,29 +11,14 @@ const enabled = Deno.env.get("PUBLIC_WALKIN_ENABLED") === "true";
 const limit = parseWalkinRequestLimit(Deno.env.get("WALKIN_REQUEST_LIMIT_PER_MINUTE"));
 let isolatedBackend = false;
 try { isolatedBackend = ["127.0.0.1", "localhost", "[::1]"].includes(new URL(url ?? "").hostname); } catch { /* fail closed */ }
-// Staging candidate only. Hosted release remains disabled until explicitly enabled.
-const stagingBackend = url === "https://yucmfsjvjskefrxfhtbd.supabase.co"
-  && origin === "https://gymforce-staging.pages.dev";
-const stagingEnabled = stagingBackend && Deno.env.get("STAGING_WALKIN_RECOVERY_ENABLED") === "true";
-const turnstileSecret = Deno.env.get("TURNSTILE_SECRET_KEY");
-async function verifyStagingChallenge(token: string, signal: AbortSignal): Promise<boolean> {
-  try {
-    const response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
-      method: "POST", redirect: "error", signal,
-      body: new URLSearchParams({ secret: turnstileSecret!, response: token }),
-    });
-    if (!response.ok) return false;
-    const result = await response.json();
-    return result?.success === true && result.hostname === "gymforce-staging.pages.dev"
-      && result.action === "walkin_request";
-  } catch { return false; }
-}
+// Local implementation only: the all-attempt ingress architecture/limits remain
+// an explicit release blocker. Do not enable this bundle on hosted systems.
 Deno.serve(withBrowserCors(origin, async (request: Request) => {
   const respond = (status: number, body: Record<string, unknown>) => new Response(JSON.stringify(body), {
     status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "Vary": "Origin", "Access-Control-Allow-Origin": origin! },
   });
   if (request.method !== "POST") return respond(405, { error: "REQUEST_UNAVAILABLE" });
-  if ((!isolatedBackend && (!stagingEnabled || !turnstileSecret)) || !enabled || !url || !key || limit !== 10) return respond(503, { error: "REQUEST_UNAVAILABLE" });
+  if (!isolatedBackend || !enabled || !url || !key || limit !== 10) return respond(503, { error: "REQUEST_UNAVAILABLE" });
   const deadline = AbortSignal.any([request.signal, AbortSignal.timeout(10000)]);
   const service = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
   const call = (name: string, args: Record<string, unknown>, ms: number) => service.schema("api").rpc(name, args)
@@ -54,7 +39,8 @@ Deno.serve(withBrowserCors(origin, async (request: Request) => {
     }
   };
   try {
-    const admission = await call("public_walkin_admit", {}, 1000);
+    // The database still enforces a 1s statement limit. Leave time for the gateway round trip.
+    const admission = await call("public_walkin_admit", {}, 2500);
     if (admission.error) { await observe("unavailable"); return respond(503, { error: "REQUEST_UNAVAILABLE" }); }
     if (admission.data?.status === "denied") return throttled();
     if (admission.data?.status !== "allowed" || typeof admission.data.ticket !== "string"
@@ -62,20 +48,7 @@ Deno.serve(withBrowserCors(origin, async (request: Request) => {
       return respond(503, { error: "REQUEST_UNAVAILABLE" });
     ticket = admission.data.ticket;
     let input;
-    try {
-      const body = await readIngressBody(request, AbortSignal.any([deadline, AbortSignal.timeout(2000)]));
-      if (stagingEnabled) {
-        if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("INVALID_REQUEST");
-        const { turnstileToken, ...payload } = body as Record<string, unknown>;
-        input = parseRecoveryInput(payload);
-        if (!input || typeof turnstileToken !== "string" || !turnstileToken.trim() || turnstileToken.length > 2048) {
-          await finish("denied"); return respond(400, { error: "INVALID_REQUEST" });
-        }
-        if (!await verifyStagingChallenge(turnstileToken, AbortSignal.any([deadline, AbortSignal.timeout(3000)]))) {
-          await finish("denied"); return respond(403, { error: "REQUEST_UNAVAILABLE" });
-        }
-      } else input = parseRecoveryInput(body);
-    }
+    try { input = parseRecoveryInput(await readIngressBody(request, AbortSignal.any([deadline, AbortSignal.timeout(2000)]))); }
     catch (error) {
       const timeout = deadline.aborted || (error instanceof DOMException && error.name === "AbortError");
       await finish(timeout ? "timeout" : "denied");

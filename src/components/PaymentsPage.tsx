@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { getSupabaseClient } from '../lib/supabase';
+import { stagingCashOnly } from '../lib/staging-payments';
 import { functionErrorMessage } from '../lib/function-error';
 
 type PaymentMethod = 'cash' | 'gcash' | 'bank_transfer';
@@ -218,8 +219,8 @@ export function PaymentsPage() {
       operationId: crypto.randomUUID(),
       membershipPurchaseId: purchaseId,
       amountPhp: amount,
-      paymentMethod: method,
-      externalReference: externalReference.trim(),
+      paymentMethod: stagingCashOnly ? 'cash' : method,
+      externalReference: stagingCashOnly ? '' : externalReference.trim(),
       purchase: selectedPurchase,
     };
     recordAttempt.current = attempt;
@@ -282,12 +283,21 @@ export function PaymentsPage() {
         ? { action, paymentId: decisionPayment.id, evidenceReviewed }
         : { action, paymentId: decisionPayment.id, reason: rejectReason.trim() });
       if (!mounted.current) return;
-      if (action === 'confirm' && data.confirmation?.purchaseStatus !== 'pending_activation') {
-        throw new Error('Invalid payment confirmation response');
+      if (action === 'confirm') {
+        const confirmation = data.confirmation;
+        if (stagingCashOnly && (confirmation?.purchaseStatus === 'active' || confirmation?.purchaseStatus === 'expired')
+          && typeof confirmation.activationDate === 'string' && typeof confirmation.expiryDate === 'string') {
+          setNotice(confirmation.replayed === true
+            ? 'Cash already confirmed. The paid membership term was already finalized.'
+            : 'Cash confirmed. The paid membership term is ready. Link the member’s phone in Members.');
+        } else if (confirmation?.purchaseStatus === 'pending_activation') {
+          setNotice('Full payment confirmed. Finalize the paid term in Memberships.');
+        } else {
+          throw new Error('Invalid payment confirmation response');
+        }
+      } else {
+        setNotice('Payment rejected. The payment and rejection reason remain in history.');
       }
-      setNotice(action === 'confirm'
-        ? 'Full payment confirmed. The purchase is pending activation; membership has not been activated.'
-        : 'Payment rejected. The payment and rejection reason remain in history.');
       setDecisionPayment(null);
       setEvidenceReviewed(false);
       setRejectReason('');
@@ -352,12 +362,12 @@ export function PaymentsPage() {
             <label className="member-form-field">Amount received (PHP)
               <input type="text" inputMode="decimal" autoComplete="off" value={amount} onChange={(event) => setAmount(event.target.value)} maxLength={13} placeholder="e.g. 999.00" required disabled={submitting || recordRetryPending} />
             </label>
-            <label className="member-form-field">Payment method
+            {stagingCashOnly ? <p>Payment method: <strong>Cash</strong></p> : <label className="member-form-field">Payment method
               <select value={method} onChange={(event) => setMethod(event.target.value as PaymentMethod)} disabled={submitting || recordRetryPending}>
                 <option value="cash">Cash</option><option value="gcash">GCash</option><option value="bank_transfer">Bank transfer</option>
               </select>
-            </label>
-            {method !== 'cash' && <label className="member-form-field">Transaction reference (optional)
+            </label>}
+            {!stagingCashOnly && method !== 'cash' && <label className="member-form-field">Transaction reference (optional)
               <input value={externalReference} onChange={(event) => setExternalReference(event.target.value)} maxLength={120} autoComplete="off" disabled={submitting || recordRetryPending} placeholder="Provider receipt or transfer reference" />
               <span>Enter a provider transaction reference only. Do not enter card numbers or security codes. Evidence review is still required before confirmation.</span>
             </label>}
@@ -403,7 +413,9 @@ export function PaymentsPage() {
         </div>
       </div>
 
-      <p className="members-footnote">Only an explicitly confirmed full payment advances a purchase to pending activation. Membership activation is not part of this workflow.</p>
+      <p className="members-footnote">{stagingCashOnly
+        ? 'Confirm cash only after receiving the full amount.'
+        : 'Only an explicitly confirmed full payment advances a purchase to pending activation. Membership activation is not part of this workflow.'}</p>
 
       {decisionPayment && (
         <div className="member-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !submitting) setDecisionPayment(null); }}>

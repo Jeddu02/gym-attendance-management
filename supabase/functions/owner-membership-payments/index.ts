@@ -6,6 +6,8 @@ const supabaseUrl = Deno.env.get("SUPABASE_URL");
 const publishableKey = Deno.env.get("SUPABASE_ANON_KEY") ??
   Deno.env.get("SUPABASE_PUBLISHABLE_KEY");
 const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+const stagingCashActivation = allowedOrigin === "https://gymforce-staging.pages.dev" &&
+  supabaseUrl === "https://yucmfsjvjskefrxfhtbd.supabase.co";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": allowedOrigin ?? "",
@@ -180,11 +182,11 @@ Deno.serve(withBrowserCors(allowedOrigin, async (request: Request) => {
       !isUuid(input.paymentId) || typeof input.evidenceReviewed !== "boolean") {
       return respond(400, { error: "INVALID_PAYMENT_CONFIRMATION" });
     }
-    rpcName = "owner_confirm_membership_payment";
-    rpcArgs = {
-      p_payment_id: input.paymentId,
-      p_evidence_reviewed: input.evidenceReviewed,
-    };
+    rpcName = stagingCashActivation
+      ? "staging_confirm_cash_and_activate_membership"
+      : "owner_confirm_membership_payment";
+    rpcArgs = { p_payment_id: input.paymentId };
+    if (!stagingCashActivation) rpcArgs.p_evidence_reviewed = input.evidenceReviewed;
     outputKey = "confirmation";
   } else if (input.action === "reject") {
     if (!onlyKeys(input, ["action", "paymentId", "reason"]) ||

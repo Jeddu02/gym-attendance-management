@@ -20,8 +20,10 @@ export function StagingPhoneHandoff({ memberId, name, onClose }: { memberId: str
       const { toDataURL } = await import('qrcode');
       setQr(await toDataURL(destination.href, { width: 400, margin: 4, errorCorrectionLevel: 'M' }));
       setMessage('Have the member scan this private QR and tap Link this phone. The code expires in 15 minutes.');
-    } catch {
-      setMessage('The link could not be prepared. If the earlier request succeeded, creating a replacement will invalidate it.');
+    } catch (error) {
+      setMessage(error instanceof Error && error.message === 'MEMBER_LINK_UNAVAILABLE'
+        ? 'Confirm that the member has a current paid membership before linking this phone.'
+        : 'The link could not be prepared. If the earlier request succeeded, creating a replacement will invalidate it.');
     } finally {
       inFlight.current = false;
       setBusy(false);

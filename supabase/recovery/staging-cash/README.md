@@ -39,3 +39,12 @@ Render both SQL steps and the temporary staging grants in one transaction
 with `node scripts/recovery/render-staging-cash-migration.mjs rehearse`. The
 rehearsal ends in a rollback. Use the `tracked` mode with a migration runner
 that wraps all statements and the history record in one transaction.
+
+Apply `003-confirm-cash-and-activate.sql` through the tracked staging migration
+runner. Wrap it in one transaction and set the same staging project marker.
+Run `003-confirm-cash-and-activate-test.sql` on staging to exercise the real
+ledger and membership routines with synthetic fixtures rolled back at the end.
+Publish the compatible staging Pages build before replacing the
+`owner-membership-payments` Edge Function. If the Edge Function needs to be
+rolled back, redeploy its preceding staging bundle. Already confirmed payments
+and finalized terms remain in the ledger.

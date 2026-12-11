@@ -283,12 +283,21 @@ export function PaymentsPage() {
         ? { action, paymentId: decisionPayment.id, evidenceReviewed }
         : { action, paymentId: decisionPayment.id, reason: rejectReason.trim() });
       if (!mounted.current) return;
-      if (action === 'confirm' && data.confirmation?.purchaseStatus !== 'pending_activation') {
-        throw new Error('Invalid payment confirmation response');
+      if (action === 'confirm') {
+        const confirmation = data.confirmation;
+        if (stagingCashOnly && (confirmation?.purchaseStatus === 'active' || confirmation?.purchaseStatus === 'expired')
+          && typeof confirmation.activationDate === 'string' && typeof confirmation.expiryDate === 'string') {
+          setNotice(confirmation.replayed === true
+            ? 'Cash already confirmed. The paid membership term was already finalized.'
+            : 'Cash confirmed. The paid membership term is ready. Link the member’s phone in Members.');
+        } else if (confirmation?.purchaseStatus === 'pending_activation') {
+          setNotice('Full payment confirmed. Finalize the paid term in Memberships.');
+        } else {
+          throw new Error('Invalid payment confirmation response');
+        }
+      } else {
+        setNotice('Payment rejected. The payment and rejection reason remain in history.');
       }
-      setNotice(action === 'confirm'
-        ? 'Full payment confirmed. The purchase is pending activation; membership has not been activated.'
-        : 'Payment rejected. The payment and rejection reason remain in history.');
       setDecisionPayment(null);
       setEvidenceReviewed(false);
       setRejectReason('');
@@ -404,7 +413,9 @@ export function PaymentsPage() {
         </div>
       </div>
 
-      <p className="members-footnote">Only an explicitly confirmed full payment advances a purchase to pending activation. Membership activation is not part of this workflow.</p>
+      <p className="members-footnote">{stagingCashOnly
+        ? 'Confirm cash only after receiving the full amount.'
+        : 'Only an explicitly confirmed full payment advances a purchase to pending activation. Membership activation is not part of this workflow.'}</p>
 
       {decisionPayment && (
         <div className="member-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !submitting) setDecisionPayment(null); }}>

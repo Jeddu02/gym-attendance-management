@@ -13,7 +13,7 @@
     },
     {
       "file": "src/lib/walkin-recovery-store.ts",
-      "sha256": "3f65f431671a22572e7946a30b6e3e0981944b0d9d492bbb9026a1658abfe1b8"
+      "sha256": "a9ed0e1b96ba73fa708921851cc6f78f2890ab6882caa31de8543f9188cf826a"
     },
     {
       "file": "supabase/recovery/phase61/001-public-walkin-recovery.sql",

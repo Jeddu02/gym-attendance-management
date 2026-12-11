@@ -28,6 +28,7 @@ export function RotatingEntrancePage() {
   const [message, setMessage] = useState('');
   const [walkinToken, setWalkinToken] = useState('');
   const [challengeAttempt, setChallengeAttempt] = useState(0);
+  const [closedCapability, setClosedCapability] = useState<string | undefined>();
   const registration = useRef<{ fullName: string; mobile: string; operationId: string } | null>(null);
   const inFlight = useRef(false);
 
@@ -39,7 +40,12 @@ export function RotatingEntrancePage() {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || !pass || (action === 'walk-in' && (!walkinToken || !navigator.onLine))) return;
+    if (inFlight.current || !pass || (action === 'walk-in' && !walkinToken)) return;
+    if (action === 'walk-in' && !navigator.onLine) {
+      setMessage('Walk-in requests need an internet connection. Reconnect and retry.');
+      return;
+    }
+    let attemptedCapability: string | undefined;
     inFlight.current = true;
     setBusy(true);
     setMessage('');
@@ -55,11 +61,13 @@ export function RotatingEntrancePage() {
         Object.assign(body, registration.current);
       }
       if (action === 'walk-in') {
-        const attempt = await activeWalkin('cash');
+        const attempt = await activeWalkin('cash', closedCapability);
         if (!attempt || attempt.paymentMethod !== 'cash') {
           setMessage('An earlier walk-in request needs review. Show it to the Owner before paying.');
           return;
         }
+        attemptedCapability = attempt.capability;
+        setClosedCapability(undefined);
         body.capability = attempt.capability;
         body.turnstileToken = walkinToken;
       }
@@ -75,6 +83,11 @@ export function RotatingEntrancePage() {
       } else throw Error();
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
+      if (action === 'walk-in' && code === 'RECOVERY_CLOSED' && attemptedCapability) {
+        setClosedCapability(attemptedCapability);
+        setMessage('The previous request is closed. If you already paid, check with the Owner before paying again.');
+        return;
+      }
       setMessage(messages[code] ?? (action === 'walk-in'
         ? 'The result is uncertain. Retry the same request or speak with the Owner before paying.'
         : 'The result could not be confirmed. Please try again.'));
@@ -107,7 +120,7 @@ export function RotatingEntrancePage() {
             ? <TurnstileChallenge key={challengeAttempt} siteKey={siteKey} action="walkin_request" onToken={setWalkinToken} />
             : <p role="status">{messages.WALKIN_UNAVAILABLE}</p>)}
           <button type="submit" className="primary-button" disabled={busy || (action === 'walk-in' && !walkinToken)}>{busy ? 'Please wait…'
-            : action === 'register' ? 'Submit registration' : action === 'walk-in' ? 'Request walk-in' : 'Check in'}</button>
+            : action === 'register' ? 'Submit registration' : action === 'walk-in' ? (closedCapability ? 'Start a new visit' : 'Request walk-in') : 'Check in'}</button>
         </form>
         {message && <p role="status">{message}</p>}
       </> : <p role="status">Scan the current QR displayed at the gym entrance.</p>}

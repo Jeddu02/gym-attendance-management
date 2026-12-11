@@ -33,7 +33,7 @@ function valid(value: unknown): value is ActiveWalkin {
     && ['cash', 'gcash', 'bank_transfer'].includes(v.paymentMethod);
 }
 /** The only allocation happens inside one serialized readwrite transaction. */
-export async function activeWalkin(method?: PaymentMethod): Promise<ActiveWalkin | null> {
+export async function activeWalkin(method?: PaymentMethod, closedCapability?: string): Promise<ActiveWalkin | null> {
   const slot = projectSlot();
   const db = await open();
   if (!db.objectStoreNames.contains(store)) { db.close(); throw new Error('Recovery storage unavailable'); }
@@ -46,17 +46,22 @@ export async function activeWalkin(method?: PaymentMethod): Promise<ActiveWalkin
     request.onsuccess = () => {
       if (request.result !== undefined) {
         if (!valid(request.result)) { tx.abort(); return; }
-        result = request.result;
-      } else if (method) {
+        if (!method || request.result.capability !== closedCapability) {
+          result = request.result;
+          return;
+        }
+      } else if (closedCapability) {
+        return;
+      }
+      if (method) {
         try {
           const raw = crypto.getRandomValues(new Uint8Array(32));
           const capability = btoa(String.fromCharCode(...raw)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
           result = { capability, version: 1, paymentMethod: method };
-          tx.objectStore(store).add(result, slot);
+          tx.objectStore(store).put(result, slot);
         } catch { tx.abort(); }
       }
     };
   });
 }
-// No automatic deletion, token export, offline queue or new-operation reset.
-// Shared-browser cleanup/new-visit policy remains an explicit Owner decision.
+// Replace only the exact operation the server marked closed, after explicit user action.

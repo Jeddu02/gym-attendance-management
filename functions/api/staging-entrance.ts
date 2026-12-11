@@ -43,6 +43,10 @@ export async function onRequestPost({ request, env }: Context) {
       method: 'POST', headers, body: JSON.stringify(body), signal, redirect: 'error',
     });
     const responseHeaders = new Headers(noStore);
+    const contentType = upstream.headers.get('Content-Type') ?? '';
+    if (!contentType.toLowerCase().includes('application/json')) {
+      return Response.json({ error: 'ENTRANCE_UNAVAILABLE', upstreamStatus: upstream.status }, { status: 503, headers: noStore });
+    }
     const credential = upstream.headers.get('x-gymforce-new-linked-device') ?? '';
     if (upstream.ok && action === 'redeem') {
       if (!devicePattern.test(credential)) throw Error('Invalid device credential');
@@ -50,7 +54,8 @@ export async function onRequestPost({ request, env }: Context) {
     }
     const payload: unknown = await upstream.json();
     return Response.json(payload, { status: upstream.status, headers: responseHeaders });
-  } catch {
-    return Response.json({ error: 'ENTRANCE_UNAVAILABLE' }, { status: 503, headers: noStore });
+  } catch (error) {
+    const phase = signal.aborted ? 'upstream_timeout' : error instanceof TypeError ? 'upstream_transport' : 'upstream_response';
+    return Response.json({ error: 'ENTRANCE_UNAVAILABLE', phase }, { status: 503, headers: noStore });
   }
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { getSupabaseClient } from '../lib/supabase';
+import { stagingCashOnly } from '../lib/staging-payments';
 import { functionErrorMessage } from '../lib/function-error';
 
 type PaymentMethod = 'cash' | 'gcash' | 'bank_transfer';
@@ -134,7 +135,7 @@ export function WalkinsPage() {
     if (mutationInFlight.current || retryPending || loading) return;
     setSelected(request);
     setAmountPhp('');
-    setPaymentMethod(request.paymentMethod);
+    setPaymentMethod(stagingCashOnly ? 'cash' : request.paymentMethod);
     setEvidenceReviewed(false);
     setErrorMessage('');
     setNotice('');
@@ -144,7 +145,7 @@ export function WalkinsPage() {
     event.preventDefault();
     if (mutationInFlight.current || !selected || !evidenceReviewed || !/^[0-9]{1,10}(?:\.[0-9]{1,2})?$/.test(amountPhp) || Number(amountPhp) <= 0) return;
     const attempt: ConfirmAttempt = confirmationAttempt.current ?? {
-      action: 'confirm', requestId: selected.id, operationId: crypto.randomUUID(), amountPhp, paymentMethod, evidenceReviewed,
+      action: 'confirm', requestId: selected.id, operationId: crypto.randomUUID(), amountPhp, paymentMethod: stagingCashOnly ? 'cash' : paymentMethod, evidenceReviewed,
     };
     confirmationAttempt.current = attempt;
     mutationInFlight.current = true;
@@ -218,11 +219,11 @@ export function WalkinsPage() {
           <p>Request {selected.id}. Original fee: {php(selected.feePhp)}. Expiry: {gymTime(selected.expiresAt)} (Asia/Manila).</p>
           <form onSubmit={confirmReceipt}>
             <label className="member-form-field">Actual amount received (PHP)<input ref={amountInput} value={amountPhp} inputMode="decimal" autoComplete="off" required maxLength={13} disabled={busy || retryPending} onChange={(event) => setAmountPhp(event.target.value)} /></label>
-            <label className="member-form-field">Actual payment method<select value={paymentMethod} disabled={busy || retryPending} onChange={(event) => { setPaymentMethod(event.target.value as PaymentMethod); setEvidenceReviewed(false); }}>{Object.entries(methodLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+            {stagingCashOnly ? <p>Payment method: <strong>Cash</strong></p> : <label className="member-form-field">Actual payment method<select value={paymentMethod} disabled={busy || retryPending} onChange={(event) => { setPaymentMethod(event.target.value as PaymentMethod); setEvidenceReviewed(false); }}>{Object.entries(methodLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>}
             <label className="payment-evidence-attestation"><input type="checkbox" required checked={evidenceReviewed} disabled={busy || retryPending} onChange={(event) => setEvidenceReviewed(event.target.checked)} /><span>{paymentMethod === 'cash' ? 'I physically received the actual cash amount entered above.' : 'I reviewed the actual transfer evidence and verified receipt of the amount entered above.'}</span></label>
             <p className="members-footnote">An amount mismatch or expired request is sent to Owner receipt review. It does not grant attendance or confirmed income.</p>
             {errorMessage && <p className="members-error" role="alert">{errorMessage}</p>}
-            <div className="member-modal-actions"><button type="submit" className="primary-button" disabled={busy || !evidenceReviewed || !amountPhp}>{busy ? 'Recording receipt...' : retryPending ? 'Retry same receipt' : 'Confirm actual receipt'}</button></div>
+            <div className="member-modal-actions"><button type="submit" className="primary-button" disabled={busy || !evidenceReviewed || !amountPhp}>{busy ? 'Recording receipt...' : retryPending ? 'Retry same receipt' : stagingCashOnly ? 'Confirm cash receipt' : 'Confirm actual receipt'}</button></div>
           </form>
         </section>
       </div>}

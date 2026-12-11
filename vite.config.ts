@@ -13,6 +13,29 @@ export default defineConfig({
     },
   },
   plugins: [
+    {
+      name: 'gymforce-deny-private-artifact-requests',
+      configureServer(server) {
+        server.middlewares.use((request, response, next) => {
+          const pathname = request.url?.split('?', 1)[0] ?? '';
+          let decodedPath: string;
+          try {
+            decodedPath = decodeURIComponent(pathname);
+          } catch {
+            next();
+            return;
+          }
+
+          // Reject private paths before Vite can serve the SPA fallback for a missing file.
+          if (/(^|[/\\])\.cache([/\\]|$)/i.test(decodedPath)) {
+            response.statusCode = 403;
+            response.end('Forbidden');
+            return;
+          }
+          next();
+        });
+      },
+    },
     react(),
     VitePWA({
       registerType: 'prompt',

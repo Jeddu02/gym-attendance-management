@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client';
 import { OwnerSetupPage } from './components/OwnerSetupPage';
 import { PinSetupPage } from './components/PinSetupPage';
 import { EntrancePage } from './components/EntrancePage';
+import { RotatingEntrancePage } from './components/RotatingEntrancePage';
+import { LinkPhonePage } from './components/LinkPhonePage';
+import { stagingRotatingEntrance } from './lib/staging-entrance';
 import './style.css';
 
 // eslint-disable-next-line react-refresh/only-export-components -- Application entrypoint is not a reusable component module.
@@ -22,8 +25,10 @@ createRoot(document.getElementById('root')!).render(
       <PinSetupPage purpose="enrollment" />
     ) : path === '/pin-reset' ? (
       <PinSetupPage purpose="reset" />
+    ) : path === '/link-phone' && stagingRotatingEntrance ? (
+      <LinkPhonePage />
     ) : path === '/entrance' ? (
-      <EntrancePage />
+      stagingRotatingEntrance ? <RotatingEntrancePage /> : <EntrancePage />
     ) : path === '/private-walkin-trial' ? (
       (stagingTrial || localTrial) && /^private-walkin-trial-[0-9a-f]{10}$/.test(trialEndpoint)
         ? <EntrancePage privateWalkinEndpoint={trialEndpoint} />

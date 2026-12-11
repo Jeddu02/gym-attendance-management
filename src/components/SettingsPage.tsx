@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { entranceDestination } from '../lib/entrance-link';
+import { stagingRotatingEntrance } from '../lib/staging-entrance';
+import { RotatingQrDisplay } from './RotatingQrDisplay';
 
 export function SettingsPage() {
+  return stagingRotatingEntrance ? <RotatingQrDisplay /> : <PermanentEntranceSettings />;
+}
+
+function PermanentEntranceSettings() {
   const [baseUrl, setBaseUrl] = useState(() => window.location.protocol === 'https:' ? window.location.origin : '');
   const [verified, setVerified] = useState(false);
   const [busy, setBusy] = useState(false);

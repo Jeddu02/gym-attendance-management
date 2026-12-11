@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { getSupabaseClient } from '../lib/supabase';
+import { stagingCashOnly } from '../lib/staging-payments';
 import { parseWalkinRequest, type PaymentMethod, type WalkinRequest } from '../lib/public-entry-contract';
 import { formatPhp } from '../lib/money';
 import { activeWalkin } from '../lib/walkin-recovery-store';
@@ -130,6 +131,7 @@ export function EntrancePage({ privateWalkinEndpoint }: { privateWalkinEndpoint?
   async function submitWalkin(action: 'create' | 'lookup') {
     if (!walkinAvailable) {setMessage('Hosted walk-in recovery is unavailable. Please speak with the Owner.'); return;}
     if (inFlight.current || !navigator.onLine || !storageReady || !walkinAuthorized) return;
+    if (action === 'create' && stagingCashOnly && paymentMethod !== 'cash') return;
     inFlight.current = true;
     setBusy(true);
     setMessage('');
@@ -146,6 +148,7 @@ export function EntrancePage({ privateWalkinEndpoint }: { privateWalkinEndpoint?
         setMessage('Another tab selected a different method. Recover the original request or speak with the Owner.');
         return;
       }
+      if (action === 'create' && stagingCashOnly && active.paymentMethod !== 'cash') return;
       if (!navigator.onLine) throw new Error('Public recovery requires internet');
       creationAttempted.current = true;
       const { data, error } = await client.functions.invoke(privateWalkinEndpoint ?? 'public-walkin-recovery', {
@@ -261,18 +264,18 @@ export function EntrancePage({ privateWalkinEndpoint }: { privateWalkinEndpoint?
           </section>
         ) : (
           <form onSubmit={createRequest}>
-            <div className="field">
+            {stagingCashOnly ? <p>Pay cash at the desk.</p> : <div className="field">
               <label htmlFor="walkin-payment-method">Walk-in payment method</label>
               <select id="walkin-payment-method" value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value as PaymentMethod)} disabled={busy || uncertain || !storageReady}>
                 {Object.entries(methods).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
-            </div>
-            <button type="submit" className="primary-button" disabled={busy || uncertain || !online || !storageReady || !walkinAuthorized}>{busy ? 'Requesting...' : uncertain ? 'Owner review required' : 'Request a walk-in visit'}</button>
+            </div>}
+            <button type="submit" className="primary-button" disabled={busy || uncertain || !online || !storageReady || !walkinAuthorized}>{busy ? 'Requesting...' : uncertain ? 'Owner review required' : stagingCashOnly ? 'Request a cash walk-in' : 'Request a walk-in visit'}</button>
           </form>
         )}
         {walkinAvailable && hasActive && !request && <div className="member-modal-actions">
           <button type="button" className="secondary-button" disabled={busy || !online || !walkinAuthorized} onClick={() => void submitWalkin('lookup')}>Recover existing request</button>
-          <button type="button" className="secondary-button" disabled={busy || !online || closed || !walkinAuthorized} onClick={() => void submitWalkin('create')}>Retry same request</button>
+          {(!stagingCashOnly || paymentMethod === 'cash') && <button type="button" className="secondary-button" disabled={busy || !online || closed || !walkinAuthorized} onClick={() => void submitWalkin('create')}>Retry same request</button>}
         </div>}
         {message && <p className="feedback" role="status" aria-live="polite">{message}</p>}
         </section>}

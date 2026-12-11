@@ -13,3 +13,6 @@
 
 /owner-setup*
   Cache-Control: no-store
+
+/link-phone*
+  Cache-Control: no-store

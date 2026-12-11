@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { getSupabaseClient } from '../lib/supabase';
+import { stagingCashOnly } from '../lib/staging-payments';
 import { operationWasRejected } from '../lib/operation-error';
 
 type Receipt = { paymentId: string; amountPhp: string | number; paymentMethod: string; receivedAt: string;
@@ -53,7 +54,7 @@ export function ReceiptReviewPage() {
     if (mutating.current) return;
     if (!attempt && (!attested || (action === 'void' && stillReceived === ''))) return;
     const payload = attempt ?? { action, reason, evidenceReference: evidence,
-      ...(action === 'record' ? { operationId: crypto.randomUUID(), amountPhp: amount, paymentMethod: method, evidenceReviewed: true, replacesPaymentId: replaces || null }
+      ...(action === 'record' ? { operationId: crypto.randomUUID(), amountPhp: amount, paymentMethod: stagingCashOnly ? 'cash' : method, evidenceReviewed: true, replacesPaymentId: replaces || null }
         : action === 'verify' ? { paymentId, evidenceReviewed: true }
         : action === 'allocate' ? { paymentId, purchaseId: targetType === 'membership' ? targetId : null, walkinRequestId: targetType === 'walkin' ? targetId : null, confirmCurrentPresence: targetType === 'walkin' && presence }
         : { paymentId, receiptStillReceived: stillReceived === 'yes' }) };
@@ -92,7 +93,7 @@ export function ReceiptReviewPage() {
         <legend>{action === 'record' ? 'Record an unmatched actual receipt' : action === 'verify' ? 'Verify actual receipt' : action === 'allocate' ? 'Review whole-receipt allocation' : 'Void an erroneous confirmation'}</legend>
         <label>Operation<select value={action} onChange={(event) => { setAction(event.target.value as typeof action); setAttested(false); setPresence(false); }}><option value="record">Record actual receipt</option><option value="verify">Verify preserved receipt</option><option value="allocate">Allocate verified whole receipt</option><option value="void">Void erroneous confirmation</option></select></label>
         {action === 'record' ? <><label>PHP amount<input required inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} pattern="[0-9]+(\.[0-9]{1,2})?" /></label>
-          <label>Method<select value={method} onChange={(event) => setMethod(event.target.value)}><option value="cash">Cash</option><option value="gcash">GCash</option><option value="bank_transfer">Bank transfer</option></select></label>
+          {stagingCashOnly ? <p>Payment method: <strong>Cash</strong></p> : <label>Method<select value={method} onChange={(event) => setMethod(event.target.value)}><option value="cash">Cash</option><option value="gcash">GCash</option><option value="bank_transfer">Bank transfer</option></select></label>}
           <label>Replaces voided erroneous receipt proof (optional payment reference)<input value={replaces} onChange={(event) => setReplaces(event.target.value)} /></label></>
           : <label>Payment reference<input required value={paymentId} onChange={(event) => setPaymentId(event.target.value)} /></label>}
         <label>Reason<textarea required minLength={5} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} /></label>

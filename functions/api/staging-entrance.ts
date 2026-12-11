@@ -40,7 +40,7 @@ export async function onRequestPost({ request, env }: Context) {
       if (authorization) headers.set('Authorization', authorization);
     }
     const upstream = await fetch(destination, {
-      method: 'POST', headers, body: JSON.stringify(body), signal, redirect: 'error',
+      method: 'POST', headers, body: JSON.stringify(body), signal, redirect: 'manual',
     });
     const responseHeaders = new Headers(noStore);
     const contentType = upstream.headers.get('Content-Type') ?? '';
@@ -56,6 +56,9 @@ export async function onRequestPost({ request, env }: Context) {
     return Response.json(payload, { status: upstream.status, headers: responseHeaders });
   } catch (error) {
     const phase = signal.aborted ? 'upstream_timeout' : error instanceof TypeError ? 'upstream_transport' : 'upstream_response';
-    return Response.json({ error: 'ENTRANCE_UNAVAILABLE', phase }, { status: 503, headers: noStore });
+    const diagnostic = error instanceof Error
+      ? error.message.match(/\b(?:dns|tls|certificate|network|fetch|redirect|header|signal|abort|aborted|cross-origin|connection|URL|Request|timeout|terminated|disconnect|lost|owned|limit)\b/gi)?.map((word) => word.toLowerCase()).slice(0, 8)
+      : undefined;
+    return Response.json({ error: 'ENTRANCE_UNAVAILABLE', phase, diagnostic }, { status: 503, headers: noStore });
   }
 }
